@@ -51,11 +51,23 @@ async function getJSON(url, opts) {
   return r.json();
 }
 
+// Kundeavisas egen kilo-/literpris («146,53 pr. kg», «Pr kg 199,87», «178,18/KG») brukes når den finnes,
+// siden pakningsstørrelsen i dataene av og til er feil (f.eks. 2 x 130 g).
+function statedUnit(text) {
+  const t = String(text).replace(/\s+/g, " ");
+  let m = t.match(/(\d{1,4}[,.]\d{2})\s*(?:kr\.?\s*)?(?:pr\.?|per|\/)\s*(kg|l|liter)\b/i) || t.match(/(?:pr\.?|per)\s*(kg|l|liter)\.?\s*:?\s*(?:kr\.?\s*)?(\d{1,4}[,.]\d{2})/i);
+  if (!m) return null;
+  const [num, u] = /\d/.test(m[1]) ? [m[1], m[2]] : [m[2], m[1]];
+  const v = parseFloat(num.replace(",", "."));
+  return v > 0 ? { per: /^l/i.test(u) ? "l" : "kg", v } : null;
+}
 function slim(o, chain) {
   const q = o.quantity || {}, si = q.unit && q.unit.si, size = q.size && q.size.from, pcs = (q.pieces && q.pieces.from) || 1;
   let unit = null;
   if (si && size && /^(kg|l)$/.test(si.symbol)) unit = { per: si.symbol, v: o.pricing.price / (size * si.factor * pcs) };
   const text = `${o.heading} ${o.description || ""}`;
+  const st = statedUnit(o.description || "");
+  if (st && (!unit || unit.per !== st.per || Math.abs(unit.v - st.v) / st.v > 0.15)) unit = st;
   return {
     id: o.id, h: o.heading, d: o.description || "", p: o.pricing.price, pre: o.pricing.pre_price,
     img: o.images && o.images.thumb, chain: chain[0], prog: chain[1], till: o.run_till,
@@ -135,11 +147,10 @@ function priceNote(o) {
 }
 function offerCard(o) {
   const note = priceNote(o);
-  const unit = o.unit ? ` · ${kr(o.unit.v)}/${o.unit.per}` : "";
   const pre = o.pre && o.pre > o.p ? `<s>${esc(kr(o.pre))}</s>` : "";
   const img = o.img ? `<img src="${esc(o.img)}" alt="" loading="lazy">` : `<span></span>`;
-  return `<div class="offer">${img}<div><span class="store">${esc(o.chain)}</span>${o.member ? `<span class="tag">${esc(o.prog || "Medlem")}</span>` : ""}
-    <b>${esc(o.h)}</b><small>${esc(o.d)}${esc(unit)}</small>${note ? `<small class="note">${esc(note)}</small>` : ""}<small>${o.regular ? `Vanlig pris · sjekket ${esc(new Date(o.verified).toLocaleDateString("nb-NO", { day: "numeric", month: "short" }))}` : `Tilbud til ${esc(new Date(o.till).toLocaleDateString("nb-NO", { weekday: "short", day: "numeric", month: "short" }))}`}</small></div>
+  return `<div class="offer">${img}<div><span class="store">${esc(o.chain)}</span>${kmTag(o.chain)}${o.member ? `<span class="tag">${esc(o.prog || "Medlem")}</span>` : ""}
+    <b>${esc(o.h)}</b><small>${esc(o.d)}</small>${o.unit ? `<small class="up">${esc(kr(o.unit.v))}/${esc(o.unit.per)}</small>` : ""}${note ? `<small class="note">${esc(note)}</small>` : ""}<small>${o.regular ? `Vanlig pris · sjekket ${esc(new Date(o.verified).toLocaleDateString("nb-NO", { day: "numeric", month: "short" }))}` : `Tilbud til ${esc(new Date(o.till).toLocaleDateString("nb-NO", { weekday: "short", day: "numeric", month: "short" }))}`}</small></div>
     <div class="price${o.regular ? " reg" : ""}">${esc(o.p.toLocaleString("nb-NO", { minimumFractionDigits: 2 }))}${pre}</div></div>`;
 }
 
@@ -287,23 +298,33 @@ async function calcList() {
   const saved = one && multi && one.found === multi.found ? one.total - multi.total : 0;
   $("#listOut").innerHTML = (one && one.found ? `
     <div class="box"><h2>Billigst i én butikk</h2>
-      <div class="big">${esc(one.stores[0])}</div>
+      <div class="big">${esc(one.stores[0])}</div>${nearest[one.stores[0]] ? `<p class="hint">Nærmeste: ${esc(nearest[one.stores[0]].street)}, ${esc(nearest[one.stores[0]].km.toLocaleString("nb-NO", { maximumFractionDigits: 1 }))} km fra sentrum</p>` : ""}
       <p class="hint">${one.found} av ${n} varer funnet · ${esc(kr(one.total))}</p>
       ${one.picks.map(lineRow).join("")}
       <p class="lbl">Alle butikker</p>
-      ${singles.filter(s => s.found).map(s => `<div class="rank"><span>${esc(s.stores[0])} <small class="hint">(${s.found} av ${n})</small></span><span>${esc(kr(s.total))}</span></div>`).join("")}
+      ${singles.filter(s => s.found).map(s => `<div class="rank"><span>${esc(s.stores[0])}${kmTag(s.stores[0])} <small class="hint">(${s.found} av ${n})</small></span><span>${esc(kr(s.total))}</span></div>`).join("")}
     </div>` : `<div class="empty">Fant ingen av varene på tilbud denne uka.</div>`) +
     (multi && multi.found ? `
     <div class="box"><h2>Billigst fordelt på flere butikker</h2>
       <div class="big">${esc(kr(multi.total))}</div>
       <p class="hint">${multi.found} av ${n} varer · ${new Set(multi.picks.filter(p => p.pick).map(p => p.pick.chain)).size} butikker${saved > 0.5 ? ` · sparer ${esc(kr(saved))} mot én butikk` : ""}</p>
-      ${group.map(([c, ps]) => `<p class="lbl">${esc(c)}</p>${ps.map(lineRow).join("")}`).join("")}
+      ${group.map(([c, ps]) => `<p class="lbl">${esc(c)}${kmTag(c)}</p>${ps.map(lineRow).join("")}`).join("")}
     </div>` : "") +
     `<p class="hint">Varer uten tilbud teller bare med hvis Kassal har vanlig pris. Trykk ✕ hvis et treff er feil vare.</p>`;
 }
 
 // ---------- Historikk og varsler ----------
 let history = {}, histSpanOk = false, histStart = null;
+let nearest = {};
+async function loadStores() {
+  nearest = {};
+  try {
+    const r = await fetch(`data/stores/${slugOf(city())}.json`, { cache: "no-cache" });
+    if (!r.ok) return;
+    for (const st of (await r.json()).stores) if (!nearest[st.chain]) nearest[st.chain] = st;
+  } catch {}
+}
+const kmTag = chain => nearest[chain] ? `<span class="km">${esc(nearest[chain].km.toLocaleString("nb-NO", { maximumFractionDigits: 1 }))} km · ${esc(nearest[chain].street || "")}</span>` : "";
 async function loadHistory() {
   history = {}; histSpanOk = false; histStart = null;
   try {
@@ -431,7 +452,7 @@ async function start(force) {
   }
   const now = Date.now();
   offers = offers.filter(o => !o.till || Date.parse(o.till) >= now);
-  await loadHistory();
+  await Promise.all([loadHistory(), loadStores()]);
   renderChips(); search(); renderSettings(); checkTracked();
   if (err) setStatus(err);
 }

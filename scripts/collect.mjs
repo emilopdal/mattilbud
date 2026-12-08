@@ -35,11 +35,23 @@ function haversine(a1, o1, a2, o2) {
 }
 const readJSON = async (p, d) => { try { return JSON.parse(await readFile(p, "utf8")); } catch { return d; } };
 
+// Kundeavisas egen kilo-/literpris («146,53 pr. kg», «Pr kg 199,87», «178,18/KG») brukes når den finnes,
+// siden pakningsstørrelsen i dataene av og til er feil (f.eks. 2 x 130 g).
+function statedUnit(text) {
+  const t = String(text).replace(/\s+/g, " ");
+  let m = t.match(/(\d{1,4}[,.]\d{2})\s*(?:kr\.?\s*)?(?:pr\.?|per|\/)\s*(kg|l|liter)\b/i) || t.match(/(?:pr\.?|per)\s*(kg|l|liter)\.?\s*:?\s*(?:kr\.?\s*)?(\d{1,4}[,.]\d{2})/i);
+  if (!m) return null;
+  const [num, u] = /\d/.test(m[1]) ? [m[1], m[2]] : [m[2], m[1]];
+  const v = parseFloat(num.replace(",", "."));
+  return v > 0 ? { per: /^l/i.test(u) ? "l" : "kg", v } : null;
+}
 function slim(o, chain) {
   const q = o.quantity || {}, si = q.unit && q.unit.si, size = q.size && q.size.from, pcs = (q.pieces && q.pieces.from) || 1;
   let unit = null;
   if (si && size && /^(kg|l)$/.test(si.symbol)) unit = { per: si.symbol, v: +(o.pricing.price / (size * si.factor * pcs)).toFixed(2) };
   const text = `${o.heading} ${o.description || ""}`;
+  const st = statedUnit(o.description || "");
+  if (st && (!unit || unit.per !== st.per || Math.abs(unit.v - st.v) / st.v > 0.15)) unit = st;
   return {
     id: o.id, h: o.heading, d: o.description || "", p: o.pricing.price, pre: o.pricing.pre_price,
     img: o.images && o.images.thumb, chain, from: o.run_from, till: o.run_till, unit, cat: o.catalog_id,
