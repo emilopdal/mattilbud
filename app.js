@@ -1,0 +1,277 @@
+{
+const API = "https://squid-api.tjek.com/v2/";
+const KASSAL = "https://kassal.app/api/v1/products";
+const HOME = { lat: 63.4305, lng: 10.4120 }; // Tyholtveien, Trondheim
+const CACHE_KEY = "tilbud.v1", MAX_AGE = 6 * 3600e3;
+
+// Dagligvarekjeder (navn i kundeavisa -> visningsnavn, medlemsprogram)
+const CHAINS = {
+  "REMA 1000": ["REMA 1000", "Æ"], "KIWI": ["KIWI", "Trumf"], "MENY": ["MENY", "Trumf"],
+  "SPAR": ["SPAR", "Trumf"], "Joker": ["Joker", "Trumf"], "Coop Prix": ["Coop Prix", "Coop"],
+  "Coop Mega": ["Coop Mega", "Coop"], "Extra": ["Coop Extra", "Coop"], "Coop Extra": ["Coop Extra", "Coop"],
+  "Coop Marked": ["Coop Marked", "Coop"], "Obs": ["Coop Obs", "Coop"], "Bunnpris": ["Bunnpris", ""],
+  "Matkroken": ["Matkroken", ""], "Nærbutikken": ["Nærbutikken", ""]
+};
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const kr = n => n.toLocaleString("nb-NO", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " kr";
+const norm = s => String(s || "").toLowerCase().normalize("NFC");
+const ls = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+};
+
+let offers = [], loadedAt = 0, storeFilter = null;
+let excluded = new Set(ls.get("tilbud.excluded", []));
+const kassalCache = ls.get("tilbud.kassal", {});
+
+// ---------- Henting av kundeaviser ----------
+async function getJSON(url, opts) {
+  const r = await fetch(url, opts);
+  if (!r.ok) throw new Error(r.status + " " + url);
+  return r.json();
+}
+
+function slim(o, chain) {
+  const q = o.quantity || {}, si = q.unit && q.unit.si, size = q.size && q.size.from, pcs = (q.pieces && q.pieces.from) || 1;
+  let unit = null;
+  if (si && size && /^(kg|l)$/.test(si.symbol)) unit = { per: si.symbol, v: o.pricing.price / (size * si.factor * pcs) };
+  const text = `${o.heading} ${o.description || ""}`;
+  return {
+    id: o.id, h: o.heading, d: o.description || "", p: o.pricing.price, pre: o.pricing.pre_price,
+    img: o.images && o.images.thumb, chain: chain[0], prog: chain[1], till: o.run_till,
+    unit, member: /medlem|trumf|æ-pris|\bæ\b|coop-?pris/i.test(text), t: norm(text)
+  };
+}
+
+async function loadOffers(force) {
+  const radius = +ls.get("tilbud.radius", 6000);
+  const cached = ls.get(CACHE_KEY, null);
+  if (!force && cached && cached.radius === radius && Date.now() - cached.at < MAX_AGE) {
+    offers = cached.offers; loadedAt = cached.at; return;
+  }
+  setStatus("Henter ukas kundeaviser …");
+  const geo = `r_lat=${HOME.lat}&r_lng=${HOME.lng}&r_radius=${radius}&r_locale=nb_NO`;
+  const cats = await getJSON(`${API}catalogs?${geo}&limit=100&order_by=-publication_date`);
+  const now = Date.now();
+  const grocery = cats.filter(c => {
+    const name = (c.branding && c.branding.name) || (c.dealer && c.dealer.name);
+    return CHAINS[name] && c.offer_count > 0 && Date.parse(c.run_from) <= now && Date.parse(c.run_till) >= now;
+  });
+  const all = [];
+  let done = 0;
+  await Promise.all(grocery.map(async c => {
+    const chain = CHAINS[c.branding.name || c.dealer.name];
+    for (let off = 0; off < 1000; off += 100) {
+      const page = await getJSON(`${API}offers?catalog_ids=${encodeURIComponent(c.id)}&limit=100&offset=${off}`);
+      page.forEach(o => o.pricing && o.pricing.price && all.push(slim(o, chain)));
+      if (page.length < 100) break;
+    }
+    setStatus(`Henter kundeaviser … ${++done} av ${grocery.length}`);
+  }));
+  const seen = new Set();
+  offers = all.filter(o => !seen.has(o.id) && seen.add(o.id));
+  loadedAt = Date.now();
+  ls.set(CACHE_KEY, { at: loadedAt, radius, offers });
+}
+
+// ---------- Søk ----------
+function matcher(query) {
+  const words = norm(query).split(/\s+/).filter(Boolean);
+  const res = words.map(w => new RegExp("(^|[^a-zæøå0-9])" + w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  return t => res.length > 0 && res.every(r => r.test(t));
+}
+
+function setStatus(s) { $("#status").textContent = s; }
+
+function offerCard(o) {
+  const unit = o.unit ? ` · ${kr(o.unit.v)}/${o.unit.per}` : "";
+  const pre = o.pre && o.pre > o.p ? `<s>${esc(kr(o.pre))}</s>` : "";
+  const img = o.img ? `<img src="${esc(o.img)}" alt="" loading="lazy">` : `<span></span>`;
+  return `<div class="offer">${img}<div><span class="store">${esc(o.chain)}</span>${o.member ? `<span class="tag">${esc(o.prog || "Medlem")}</span>` : ""}
+    <b>${esc(o.h)}</b><small>${esc(o.d)}${esc(unit)}</small><small>Til ${esc(new Date(o.till).toLocaleDateString("nb-NO", { weekday: "short", day: "numeric", month: "short" }))}</small></div>
+    <div class="price">${esc(o.p.toLocaleString("nb-NO", { minimumFractionDigits: 2 }))}${pre}</div></div>`;
+}
+
+function renderChips() {
+  const chains = [...new Set(offers.map(o => o.chain))].sort();
+  $("#storeChips").innerHTML = [`<button class="chip ${storeFilter ? "" : "on"}" data-c="">Alle</button>`]
+    .concat(chains.map(c => `<button class="chip ${storeFilter === c ? "on" : ""}" data-c="${esc(c)}">${esc(c)}</button>`)).join("");
+}
+
+function search() {
+  const q = $("#q").value.trim();
+  const m = matcher(q);
+  let hits = q ? offers.filter(o => m(o.t)) : [];
+  if (storeFilter) hits = hits.filter(o => o.chain === storeFilter);
+  hits.sort((a, b) => (a.unit && b.unit && a.unit.per === b.unit.per ? a.unit.v - b.unit.v : a.p - b.p));
+  const age = loadedAt ? new Date(loadedAt).toLocaleString("nb-NO", { weekday: "long", hour: "2-digit", minute: "2-digit" }) : "";
+  if (!q) {
+    setStatus(`${offers.length} tilbud fra ${new Set(offers.map(o => o.chain)).size} kjeder · oppdatert ${age}`);
+    $("#results").innerHTML = `<div class="empty">Skriv en vare for å se hvem som har den på tilbud.</div>`;
+    return;
+  }
+  const chains = new Set(hits.map(o => o.chain));
+  setStatus(hits.length ? `${hits.length} tilbud i ${chains.size} butikker, billigst per kilo/liter øverst` : "");
+  $("#results").innerHTML = hits.length ? hits.slice(0, 150).map(offerCard).join("") :
+    `<div class="empty">Ingen har «${esc(q)}» på tilbud denne uka.</div>`;
+}
+
+// ---------- Vanlige priser fra Kassal ----------
+async function kassalPrices(item) {
+  const key = ls.get("tilbud.kkey", "");
+  if (!key) return {};
+  const ck = norm(item), hit = kassalCache[ck];
+  if (hit && Date.now() - hit.at < MAX_AGE) return hit.by;
+  const by = {};
+  try {
+    const j = await getJSON(`${KASSAL}?search=${encodeURIComponent(item)}&size=100&sort=price_asc`, { headers: { Authorization: "Bearer " + key, Accept: "application/json" } });
+    const m = matcher(item), fresh = Date.now() - 21 * 864e5;
+    for (const p of j.data || []) {
+      if (!p.current_price || !p.store || !m(norm(p.name))) continue;
+      if (Date.parse(p.updated_at) < fresh) continue;
+      const chain = Object.values(CHAINS).find(c => norm(c[0]) === norm(p.store.name) || norm(c[0]).replace("coop ", "") === norm(p.store.name));
+      if (!chain) continue;
+      const id = "k:" + p.id;
+      if (excluded.has(id)) continue;
+      if (!by[chain[0]] || p.current_price < by[chain[0]].p)
+        by[chain[0]] = { id, h: p.name, d: "Vanlig pris", p: p.current_price, chain: chain[0], regular: true };
+    }
+    kassalCache[ck] = { at: Date.now(), by };
+    ls.set("tilbud.kassal", kassalCache);
+  } catch (e) { $("#keyInfo").textContent = "Kassal svarte ikke: " + e.message; }
+  return by;
+}
+
+// ---------- Handleliste ----------
+function combos(arr, k) {
+  const out = [];
+  const go = (start, cur) => {
+    if (cur.length === k) return out.push(cur.slice());
+    for (let i = start; i < arr.length; i++) { cur.push(arr[i]); go(i + 1, cur); cur.pop(); }
+  };
+  go(0, []);
+  return out;
+}
+
+function bestFor(items, stores) {
+  let total = 0, found = 0;
+  const picks = items.map(it => {
+    let best = null;
+    for (const s of stores) { const c = it.by[s]; if (c && (!best || c.p < best.p)) best = c; }
+    if (best) { total += best.p; found++; }
+    return { item: it.name, pick: best };
+  });
+  return { stores, total, found, picks };
+}
+
+const better = (a, b) => !b || a.found > b.found || (a.found === b.found && a.total < b.total - 1e-9);
+
+function lineRow(p) {
+  if (!p.pick) return `<div class="row"><span class="missing">${esc(p.item)}: ikke funnet</span><span></span><span></span></div>`;
+  const o = p.pick;
+  return `<div class="row"><span>${esc(p.item)}<small>${esc(o.h)}${o.regular ? " · vanlig pris" : " · tilbud"}${o.member ? " · medlemspris" : ""}</small></span>
+    <span class="p">${esc(kr(o.p))}</span><button class="x" data-x="${esc(o.id)}" aria-label="Ikke denne varen">✕</button></div>`;
+}
+
+async function calcList() {
+  const names = $("#list").value.split(/\n|,/).map(s => s.trim()).filter(Boolean);
+  ls.set("tilbud.list", $("#list").value);
+  if (!names.length) { $("#listOut").innerHTML = `<div class="empty">Skriv inn noen varer først.</div>`; return; }
+  $("#listOut").innerHTML = `<div class="status">Regner ut …</div>`;
+  const chains = [...new Set(offers.map(o => o.chain))];
+  const items = [];
+  for (const name of names) {
+    const m = matcher(name), by = {};
+    for (const o of offers) {
+      if (excluded.has(o.id) || !m(o.t)) continue;
+      if (!by[o.chain] || o.p < by[o.chain].p) by[o.chain] = o;
+    }
+    const reg = await kassalPrices(name);
+    for (const [c, r] of Object.entries(reg)) { if (!by[c] || r.p < by[c].p) by[c] = r; if (!chains.includes(c)) chains.push(c); }
+    items.push({ name, by });
+  }
+  // Én butikk
+  const singles = chains.map(c => bestFor(items, [c])).sort((a, b) => b.found - a.found || a.total - b.total);
+  // Flere butikker (prøver alle kombinasjoner opp til valgt antall)
+  const maxK = Math.min(+$("#maxStores").value, chains.length);
+  let multi = null;
+  if (maxK >= chains.length || maxK > 3) multi = bestFor(items, chains);
+  else for (let k = 1; k <= maxK; k++) for (const s of combos(chains, k)) { const r = bestFor(items, s); if (better(r, multi)) multi = r; }
+  if (multi) {
+    const used = [...new Set(multi.picks.filter(p => p.pick).map(p => p.pick.chain))];
+    multi = bestFor(items, used);
+  }
+  const one = singles[0];
+  const n = names.length;
+  const group = multi ? Object.entries(multi.picks.reduce((g, p) => ((g[p.pick ? p.pick.chain : "Ikke funnet"] ||= []).push(p), g), {})) : [];
+  const saved = one && multi && one.found === multi.found ? one.total - multi.total : 0;
+  $("#listOut").innerHTML = (one && one.found ? `
+    <div class="box"><h2>Billigst i én butikk</h2>
+      <div class="big">${esc(one.stores[0])}</div>
+      <p class="hint">${one.found} av ${n} varer funnet · ${esc(kr(one.total))}</p>
+      ${one.picks.map(lineRow).join("")}
+      <p class="lbl">Alle butikker</p>
+      ${singles.filter(s => s.found).map(s => `<div class="rank"><span>${esc(s.stores[0])} <small class="hint">(${s.found} av ${n})</small></span><span>${esc(kr(s.total))}</span></div>`).join("")}
+    </div>` : `<div class="empty">Fant ingen av varene på tilbud denne uka.</div>`) +
+    (multi && multi.found ? `
+    <div class="box"><h2>Billigst fordelt på flere butikker</h2>
+      <div class="big">${esc(kr(multi.total))}</div>
+      <p class="hint">${multi.found} av ${n} varer · ${new Set(multi.picks.filter(p => p.pick).map(p => p.pick.chain)).size} butikker${saved > 0.5 ? ` · sparer ${esc(kr(saved))} mot én butikk` : ""}</p>
+      ${group.map(([c, ps]) => `<p class="lbl">${esc(c)}</p>${ps.map(lineRow).join("")}`).join("")}
+    </div>` : "") +
+    `<p class="hint">Varer uten tilbud teller bare med hvis Kassal har vanlig pris. Trykk ✕ hvis et treff er feil vare.</p>`;
+}
+
+// ---------- Innstillinger ----------
+function renderSettings() {
+  const chains = [...new Set(offers.map(o => o.chain))].sort();
+  $("#dataInfo").textContent = loadedAt ? `${offers.length} tilbud fra ${chains.join(", ")}. Hentet ${new Date(loadedAt).toLocaleString("nb-NO")}. Oppdateres automatisk når appen åpnes.` : "Ikke hentet ennå.";
+  $("#radius").value = String(ls.get("tilbud.radius", 6000));
+  $("#keyInfo").textContent = ls.get("tilbud.kkey", "") ? "Nøkkel er lagret." : "Ingen nøkkel lagret, bare tilbud brukes.";
+  $("#exInfo").textContent = excluded.size ? `${excluded.size} skjulte treff.` : "Ingen skjulte treff.";
+}
+
+// ---------- Hendelser ----------
+document.querySelectorAll("nav button").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll("nav button").forEach(x => x.classList.toggle("on", x === b));
+  document.querySelectorAll(".view").forEach(v => v.classList.toggle("on", v.id === "v-" + b.dataset.v));
+  if (b.dataset.v === "set") renderSettings();
+  scrollTo(0, 0);
+}));
+let t;
+$("#q").addEventListener("input", () => { clearTimeout(t); t = setTimeout(search, 150); });
+$("#storeChips").addEventListener("click", e => {
+  const b = e.target.closest(".chip"); if (!b) return;
+  storeFilter = b.dataset.c || null; renderChips(); search();
+});
+$("#calc").addEventListener("click", calcList);
+$("#listOut").addEventListener("click", e => {
+  const b = e.target.closest("[data-x]"); if (!b) return;
+  excluded.add(b.dataset.x); ls.set("tilbud.excluded", [...excluded]); calcList();
+});
+$("#refresh").addEventListener("click", () => start(true));
+$("#radius").addEventListener("change", e => { ls.set("tilbud.radius", +e.target.value); start(true); });
+$("#saveKey").addEventListener("click", () => {
+  ls.set("tilbud.kkey", $("#kkey").value.trim()); $("#kkey").value = "";
+  for (const k in kassalCache) delete kassalCache[k];
+  ls.set("tilbud.kassal", {}); renderSettings();
+});
+$("#clearEx").addEventListener("click", () => { excluded = new Set(); ls.set("tilbud.excluded", []); renderSettings(); });
+$("#list").value = ls.get("tilbud.list", "");
+
+async function start(force) {
+  let err = "";
+  try { await loadOffers(force); }
+  catch (e) {
+    const c = ls.get(CACHE_KEY, null);
+    if (c) { offers = c.offers; loadedAt = c.at; }
+    err = "Fikk ikke hentet nye tilbud (" + e.message + "). " + (c ? "Viser sist lagrede." : "Prøv igjen senere.");
+  }
+  renderChips(); search(); renderSettings();
+  if (err) setStatus(err);
+}
+start(false);
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+}
