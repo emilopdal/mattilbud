@@ -28,6 +28,11 @@ async function getJSON(url, headers = {}) {
   }
   throw new Error("429 " + url.split("?")[0]);
 }
+function haversine(a1, o1, a2, o2) {
+  const R = 6371, r = x => x * Math.PI / 180, da = r(a2 - a1), dO = r(o2 - o1);
+  const h = Math.sin(da / 2) ** 2 + Math.cos(r(a1)) * Math.cos(r(a2)) * Math.sin(dO / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
 const readJSON = async (p, d) => { try { return JSON.parse(await readFile(p, "utf8")); } catch { return d; } };
 
 function slim(o, chain) {
@@ -62,7 +67,7 @@ for (const [city, [lat, lng]] of Object.entries(CITIES)) {
     }
     if (offers.length < 50) throw new Error(`bare ${offers.length} tilbud, beholder gårsdagens data`);
     const slug = city.toLowerCase().replace(/ø/g, "o").replace(/å/g, "a").replace(/æ/g, "ae").replace(/[^a-z0-9]+/g, "-");
-    await mkdir("data/offers", { recursive: true }); await mkdir("data/history", { recursive: true });
+    await mkdir("data/offers", { recursive: true }); await mkdir("data/history", { recursive: true }); await mkdir("data/stores", { recursive: true });
     await writeFile(`data/offers/${slug}.json`, JSON.stringify({ city, at: status.run, offers }));
 
     // Historikk: ett punkt per vare når et nytt tilbud dukker opp (nøkkel = kjede + varenavn + beskrivelse)
@@ -77,6 +82,23 @@ for (const [city, [lat, lng]] of Object.entries(CITIES)) {
     const yearAgo = new Date(Date.now() - 365 * 864e5).toISOString().slice(0, 10);
     for (const k in hist) if (hist[k].pts[hist[k].pts.length - 1][0] < yearAgo) delete hist[k];
     await writeFile(`data/history/${slug}.json`, JSON.stringify(hist));
+    // Butikker i nærheten (for avstand i appen). Feil her stopper ikke resten.
+    try {
+      const stores = [];
+      for (let off = 0; off < 500; off += 100) {
+        const page = await getJSON(`${API}stores?${geo}&limit=100&offset=${off}`);
+        for (const st of page) {
+          const chain = CHAINS[st.branding?.name || st.dealer?.name];
+          if (!chain || st.latitude == null) continue;
+          const dKm = haversine(lat, lng, st.latitude, st.longitude);
+          stores.push({ chain, street: st.street, city: st.city, lat: st.latitude, lng: st.longitude, km: +dKm.toFixed(2) });
+        }
+        if (page.length < 100) break;
+        await sleep(300);
+      }
+      stores.sort((a, b) => a.km - b.km);
+      await writeFile(`data/stores/${slug}.json`, JSON.stringify({ city, center: [lat, lng], at: status.run, stores }));
+    } catch (e) { status.errors.push(`${city} butikker: ${e.message}`); }
     status.cities[city] = { file: slug, offers: offers.length, chains: [...new Set(offers.map(o => o.chain))].sort(), historyItems: Object.keys(hist).length };
   } catch (e) {
     status.errors.push(`${city}: ${e.message}`);
