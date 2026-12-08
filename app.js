@@ -1,7 +1,23 @@
 {
 const API = "https://squid-api.tjek.com/v2/";
 const KASSAL = "https://kassal.app/api/v1/products";
-const HOME = { lat: 63.4305, lng: 10.4120 }; // Tyholtveien, Trondheim
+// Byer (sentrum). Trondheim bruker Tyholtveien.
+const CITIES = {
+  "Trondheim": [63.4305, 10.4120], "Oslo": [59.9139, 10.7522], "Bergen": [60.3913, 5.3221],
+  "Stavanger": [58.9700, 5.7331], "Bodø": [67.2804, 14.4049], "Tromsø": [69.6492, 18.9553],
+  "Kristiansand": [58.1467, 7.9956], "Drammen": [59.7440, 10.2045], "Fredrikstad": [59.2181, 10.9298],
+  "Sandnes": [58.8524, 5.7352], "Ålesund": [62.4722, 6.1495], "Tønsberg": [59.2675, 10.4076],
+  "Moss": [59.4340, 10.6577], "Haugesund": [59.4138, 5.2680], "Sandefjord": [59.1312, 10.2166],
+  "Arendal": [58.4615, 8.7725], "Bærum": [59.8940, 10.5463], "Skien": [59.2096, 9.6090],
+  "Hamar": [60.7945, 11.0680], "Lillehammer": [61.1153, 10.4662], "Gjøvik": [60.7957, 10.6916],
+  "Molde": [62.7375, 7.1591], "Kristiansund": [63.1105, 7.7279], "Harstad": [68.7983, 16.5417],
+  "Narvik": [68.4385, 17.4272], "Alta": [69.9689, 23.2716], "Steinkjer": [64.0149, 11.4954],
+  "Levanger": [63.7464, 11.2996], "Stjørdal": [63.4690, 10.9177], "Mo i Rana": [66.3128, 14.1428],
+  "Larvik": [59.0533, 10.0352], "Halden": [59.1243, 11.3875], "Porsgrunn": [59.1405, 9.6561],
+  "Lillestrøm": [59.9560, 11.0504], "Asker": [59.8331, 10.4392], "Elverum": [60.8819, 11.5623],
+  "Førde": [61.4522, 5.8572], "Kongsberg": [59.6689, 9.6502], "Horten": [59.4172, 10.4833]
+};
+const city = () => { const c = ls.get("tilbud.city", null); return CITIES[c] ? c : null; };
 const CACHE_KEY = "tilbud.v1", MAX_AGE = 6 * 3600e3;
 
 // Dagligvarekjeder (navn i kundeavisa -> visningsnavn, medlemsprogram)
@@ -47,12 +63,14 @@ function slim(o, chain) {
 
 async function loadOffers(force) {
   const radius = +ls.get("tilbud.radius", 6000);
+  const c = city(); if (!c) return;
+  const [lat, lng] = CITIES[c];
   const cached = ls.get(CACHE_KEY, null);
-  if (!force && cached && cached.radius === radius && Date.now() - cached.at < MAX_AGE) {
+  if (!force && cached && cached.city === c && cached.radius === radius && Date.now() - cached.at < MAX_AGE) {
     offers = cached.offers; loadedAt = cached.at; return;
   }
   setStatus("Henter ukas kundeaviser …");
-  const geo = `r_lat=${HOME.lat}&r_lng=${HOME.lng}&r_radius=${radius}&r_locale=nb_NO`;
+  const geo = `r_lat=${lat}&r_lng=${lng}&r_radius=${radius}&r_locale=nb_NO`;
   const cats = await getJSON(`${API}catalogs?${geo}&limit=100&order_by=-publication_date`);
   const now = Date.now();
   const grocery = cats.filter(c => {
@@ -73,7 +91,7 @@ async function loadOffers(force) {
   const seen = new Set();
   offers = all.filter(o => !seen.has(o.id) && seen.add(o.id));
   loadedAt = Date.now();
-  ls.set(CACHE_KEY, { at: loadedAt, radius, offers });
+  ls.set(CACHE_KEY, { at: loadedAt, city: c, radius, offers });
 }
 
 // ---------- Søk ----------
@@ -229,6 +247,8 @@ function renderSettings() {
   const chains = [...new Set(offers.map(o => o.chain))].sort();
   $("#dataInfo").textContent = loadedAt ? `${offers.length} tilbud fra ${chains.join(", ")}. Hentet ${new Date(loadedAt).toLocaleString("nb-NO")}. Oppdateres automatisk når appen åpnes.` : "Ikke hentet ennå.";
   $("#radius").value = String(ls.get("tilbud.radius", 6000));
+  $("#city").value = city() || "";
+  $("#sub").textContent = city() ? `Kundeaviser i ${city()} · trykk for å bytte by` : "Velg by for å komme i gang";
   $("#keyInfo").textContent = ls.get("tilbud.kkey", "") ? "Nøkkel er lagret." : "Ingen nøkkel lagret, bare tilbud brukes.";
   $("#exInfo").textContent = excluded.size ? `${excluded.size} skjulte treff.` : "Ingen skjulte treff.";
 }
@@ -252,6 +272,13 @@ $("#listOut").addEventListener("click", e => {
   excluded.add(b.dataset.x); ls.set("tilbud.excluded", [...excluded]); calcList();
 });
 $("#refresh").addEventListener("click", () => start(true));
+$("#city").innerHTML = `<option value="" disabled>Velg by</option>` + Object.keys(CITIES).sort((a, b) => a.localeCompare(b, "nb")).map(c => `<option>${esc(c)}</option>`).join("");
+$("#city").addEventListener("change", e => {
+  ls.set("tilbud.city", e.target.value); offers = []; storeFilter = null;
+  for (const k in kassalCache) delete kassalCache[k];
+  $("#firstRun").hidden = true; start(true);
+});
+$("#sub").addEventListener("click", () => document.querySelector('nav [data-v="set"]').click());
 $("#radius").addEventListener("change", e => { ls.set("tilbud.radius", +e.target.value); start(true); });
 $("#saveKey").addEventListener("click", () => {
   ls.set("tilbud.kkey", $("#kkey").value.trim()); $("#kkey").value = "";
@@ -263,6 +290,12 @@ $("#list").value = ls.get("tilbud.list", "");
 
 async function start(force) {
   let err = "";
+  if (!city()) {
+    document.querySelector('nav [data-v="set"]').click();
+    $("#firstRun").hidden = false;
+    setStatus("Velg by under Innstillinger først.");
+    return;
+  }
   try { await loadOffers(force); }
   catch (e) {
     const c = ls.get(CACHE_KEY, null);
