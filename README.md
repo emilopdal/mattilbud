@@ -1,9 +1,27 @@
 # Ukas tilbud
 
-Mobilapp (PWA) som søker i ukas kundeaviser for dagligvarebutikker nær Tyholtveien i Trondheim, og finner billigste butikk for en handleliste – både én butikk og fordelt på flere.
+Personlig iPhone-app (PWA) som finner de billigste dagligvarene i Norge: søk, AI-assistent, handleliste-optimalisering og prishistorikk.
 
-- Tilbud hentes fra Tjek (samme data som Mattilbud/eTilbudsavis) hver gang appen åpnes, maks hver 6. time.
-- Vanlige priser kan legges til med en egen API-nøkkel fra kassal.app (lagres bare på telefonen).
-- Åpne siden i Safari/Chrome på mobilen og velg «Legg til på Hjem-skjerm».
+## Slik er den bygd
+
+| Del | Hvor | Hva |
+|---|---|---|
+| Innhenting | `scripts/collect.mjs`, kjøres hver natt av `.github/workflows/collect.yml` | Henter ukas kundeavis-tilbud (Tjek, samme kilde som Mattilbud) for byene i `data/cities.json`, og vanlige priser fra Kassal for basisvarene i `data/watch.json` |
+| Data | `data/` | `offers/<by>.json` (gjeldende tilbud), `history/<by>.json` (alle tilbud vi har sett), `regular.json` (vanlige priser), `status.json` (siste kjøring og feil) |
+| App | `index.html`, `app.js` | Søk, handleliste (én butikk og flere butikker), historikk, følg varer med varsel i appen. Bruker nattlige data, eller henter direkte fra kundeavisene for andre byer |
+| AI | `ai.js` | Claude (claude-opus-5-5) via brukerens egen API-nøkkel. Svarer bare ut fra prisdataene appen har |
+
+## Oppsett
+
+1. GitHub Pages: Settings → Pages → Deploy from a branch → `main` / `(root)`. Appen ligger da på https://emilopdal.github.io/mattilbud/
+2. Vanlige priser i nattjobben (valgfritt): legg Kassal-nøkkelen inn som repository secret `KASSAL_API_KEY` (Settings → Secrets and variables → Actions).
+3. På iPhone: åpne siden i Safari → Del → Legg til på Hjem-skjerm. Velg by, og lim inn Claude- og Kassal-nøkkel under Innstillinger hvis du vil.
+
+## Begrensninger
+
+- REMA 1000, KIWI og Coop deler ikke vanlige hyllepriser åpent. For dem finnes bare tilbudspriser; vanlige priser finnes for MENY, SPAR, Joker og Bunnpris (via Kassal).
+- Tjek har ikke et offisielt API for andre. Appen bruker de samme åpne dataene som nettsiden deres, med lav trafikk, og kan slutte å virke hvis de endrer noe.
+- Varetreff er basert på ord i varenavnet, så noen treff kan være feil vare. Trykk ✕ i handlelista for å skjule dem.
+- «Er dette et godt tilbud?» vises først når det finnes minst fire uker med historikk.
 
 Kun til privat bruk.
