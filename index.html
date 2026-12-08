@@ -59,9 +59,15 @@ button{min-height:44px;border:0;border-radius:12px;padding:10px 16px;font-weight
 .rank span:last-child{white-space:nowrap;font-weight:700;text-align:right}
 .lbl{display:block;font-weight:700;margin:14px 0 6px}
 .hint{font-size:13px;color:var(--muted)}
-nav{position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(3,1fr);background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+nav{position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(4,1fr);background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
 nav button{background:transparent;border-radius:0;min-height:60px;font-size:14px;color:var(--muted)}
 nav button.on{color:var(--red);box-shadow:inset 0 3px 0 var(--red)}
+.price.reg{background:var(--card);color:var(--ink);border:2px solid var(--line)}
+#chat{display:flex;flex-direction:column;gap:8px;margin-bottom:8px}
+.msg{padding:10px 14px;border-radius:16px;max-width:92%;font-size:15px;line-height:1.45;overflow-wrap:anywhere}
+.msg.me{align-self:flex-end;background:var(--red);color:#fff;border-bottom-right-radius:4px}
+.msg.bot{align-self:flex-start;background:var(--card);border:1px solid var(--line);border-bottom-left-radius:4px}
+.ask{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}.ask .primary{margin:0;width:auto}
 .empty{text-align:center;color:var(--muted);padding:30px 10px}
 @media(prefers-reduced-motion:no-preference){.offer,.box{animation:in .18s ease-out}@keyframes in{from{opacity:0;transform:translateY(4px)}}}
 </style>
@@ -69,7 +75,23 @@ nav button.on{color:var(--red);box-shadow:inset 0 3px 0 var(--red)}
 <body>
 <header><h1>Ukas tilbud</h1><button id="sub" class="sub">Velg by</button></header>
 <main>
-  <section class="view on" id="v-search">
+  <section class="view on" id="v-ask">
+    <div id="chat"></div>
+    <div class="chips" id="examples">
+      <button class="chip" data-ask="Hvor er kylling billigst denne uka?">Billigste kylling</button>
+      <button class="chip" data-ask="Jeg skal lage taco til fire personer. Hvor bør jeg handle alt?">Taco til fire</button>
+      <button class="chip" data-ask="Lag en billig handleliste med mye protein.">Billig og proteinrikt</button>
+      <button class="chip" data-ask="Hva er de beste tilbudene på middagsvarer denne uka?">Ukas beste middagstilbud</button>
+    </div>
+    <form id="askForm" class="ask">
+      <input type="text" id="askIn" placeholder="Spør om priser, f.eks. billigste laks" autocomplete="off" enterkeyhint="send">
+      <button class="primary" id="askBtn" type="submit">Spør</button>
+    </form>
+    <button class="ghost" id="newChat" type="button" style="margin-top:8px">Ny samtale</button>
+    <p class="hint">Svarene bygger bare på prisene appen har hentet. Hvert spørsmål koster litt på din Claude-konto.</p>
+  </section>
+
+  <section class="view" id="v-search">
     <input type="search" id="q" placeholder="Søk, f.eks. kylling" autocomplete="off" enterkeyhint="search">
     <div class="chips" id="storeChips"></div>
     <div class="status" id="status">Henter ukas kundeaviser …</div>
@@ -110,6 +132,13 @@ nav button.on{color:var(--red);box-shadow:inset 0 3px 0 var(--red)}
       <div class="status" id="keyInfo"></div>
     </div>
     <div class="box">
+      <h2>AI-assistent (Claude)</h2>
+      <p class="hint">Lag en API-nøkkel på <a href="https://platform.claude.com/settings/keys">platform.claude.com</a> og lim den inn her. Den lagres bare på denne telefonen og sendes bare til Anthropic.</p>
+      <input type="password" id="ckey" placeholder="Lim inn Claude-nøkkel" autocomplete="off">
+      <button class="ghost" id="saveCKey" style="margin-top:8px">Lagre nøkkel</button>
+      <div class="status" id="ckeyInfo"></div>
+    </div>
+    <div class="box">
       <h2>Skjulte treff</h2>
       <p class="hint">Varer du har trykket ✕ på i handlelista.</p>
       <div class="status" id="exInfo"></div>
@@ -119,10 +148,12 @@ nav button.on{color:var(--red);box-shadow:inset 0 3px 0 var(--red)}
   </section>
 </main>
 <nav>
-  <button class="on" data-v="search">Søk</button>
+  <button class="on" data-v="ask">Spør</button>
+  <button data-v="search">Søk</button>
   <button data-v="list">Handleliste</button>
   <button data-v="set">Innstillinger</button>
 </nav>
 <script src="app.js"></script>
+<script type="module" src="ai.js"></script>
 </body>
 </html>

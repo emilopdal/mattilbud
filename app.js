@@ -95,6 +95,8 @@ async function loadOffers(force) {
 }
 
 // ---------- Søk ----------
+// Rangering: lavest pris per kg/liter først; varer uten mål kommer etter, sortert på pakkepris.
+const byUnit = (a, b) => (a.unit ? 0 : 1) - (b.unit ? 0 : 1) || (a.unit && b.unit ? a.unit.v - b.unit.v : a.p - b.p);
 function matcher(query) {
   const words = norm(query).split(/\s+/).filter(Boolean);
   const res = words.map(w => new RegExp("(^|[^a-zæøå0-9])" + w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
@@ -108,8 +110,8 @@ function offerCard(o) {
   const pre = o.pre && o.pre > o.p ? `<s>${esc(kr(o.pre))}</s>` : "";
   const img = o.img ? `<img src="${esc(o.img)}" alt="" loading="lazy">` : `<span></span>`;
   return `<div class="offer">${img}<div><span class="store">${esc(o.chain)}</span>${o.member ? `<span class="tag">${esc(o.prog || "Medlem")}</span>` : ""}
-    <b>${esc(o.h)}</b><small>${esc(o.d)}${esc(unit)}</small><small>Til ${esc(new Date(o.till).toLocaleDateString("nb-NO", { weekday: "short", day: "numeric", month: "short" }))}</small></div>
-    <div class="price">${esc(o.p.toLocaleString("nb-NO", { minimumFractionDigits: 2 }))}${pre}</div></div>`;
+    <b>${esc(o.h)}</b><small>${esc(o.d)}${esc(unit)}</small><small>${o.regular ? `Vanlig pris · sjekket ${esc(new Date(o.verified).toLocaleDateString("nb-NO", { day: "numeric", month: "short" }))}` : `Tilbud til ${esc(new Date(o.till).toLocaleDateString("nb-NO", { weekday: "short", day: "numeric", month: "short" }))}`}</small></div>
+    <div class="price${o.regular ? " reg" : ""}">${esc(o.p.toLocaleString("nb-NO", { minimumFractionDigits: 2 }))}${pre}</div></div>`;
 }
 
 function renderChips() {
@@ -118,12 +120,17 @@ function renderChips() {
     .concat(chains.map(c => `<button class="chip ${storeFilter === c ? "on" : ""}" data-c="${esc(c)}">${esc(c)}</button>`)).join("");
 }
 
-function search() {
-  const q = $("#q").value.trim();
+let searchSeq = 0;
+async function search() {
+  const q = $("#q").value.trim(), seq = ++searchSeq;
   const m = matcher(q);
   let hits = q ? offers.filter(o => m(o.t)) : [];
+  if (q && ls.get("tilbud.kkey", "")) {
+    try { hits = hits.concat(await kassalSearch(q)); } catch {}
+    if (seq !== searchSeq) return;
+  }
   if (storeFilter) hits = hits.filter(o => o.chain === storeFilter);
-  hits.sort((a, b) => (a.unit && b.unit && a.unit.per === b.unit.per ? a.unit.v - b.unit.v : a.p - b.p));
+  hits.sort(byUnit);
   const age = loadedAt ? new Date(loadedAt).toLocaleString("nb-NO", { weekday: "long", hour: "2-digit", minute: "2-digit" }) : "";
   if (!q) {
     setStatus(`${offers.length} tilbud fra ${new Set(offers.map(o => o.chain)).size} kjeder · oppdatert ${age}`);
@@ -131,33 +138,53 @@ function search() {
     return;
   }
   const chains = new Set(hits.map(o => o.chain));
-  setStatus(hits.length ? `${hits.length} tilbud i ${chains.size} butikker, billigst per kilo/liter øverst` : "");
+  const nReg = hits.filter(h => h.regular).length;
+  setStatus(hits.length ? `${hits.length - nReg} tilbud${nReg ? ` og ${nReg} vanlige priser` : ""} i ${chains.size} butikker, billigst per kilo/liter øverst` : "");
   $("#results").innerHTML = hits.length ? hits.slice(0, 150).map(offerCard).join("") :
     `<div class="empty">Ingen har «${esc(q)}» på tilbud denne uka.</div>`;
 }
 
 // ---------- Vanlige priser fra Kassal ----------
-async function kassalPrices(item) {
+function chainOf(storeName) {
+  const n = norm(storeName);
+  const c = Object.values(CHAINS).find(c => norm(c[0]) === n || norm(c[0]).replace("coop ", "") === n);
+  return c ? c[0] : null;
+}
+function kUnit(p) {
+  const w = +p.weight, u = norm(p.weight_unit);
+  const f = { g: 0.001, kg: 1, ml: 0.001, cl: 0.01, dl: 0.1, l: 1 }[u];
+  if (!w || !f || !p.current_price) return null;
+  return { per: /l$/.test(u) ? "l" : "kg", v: p.current_price / (w * f) };
+}
+// Henter vanlige priser (bare ferske, maks 21 dager gamle) for et søkeord.
+async function kassalSearch(item) {
   const key = ls.get("tilbud.kkey", "");
-  if (!key) return {};
+  if (!key) return [];
   const ck = norm(item), hit = kassalCache[ck];
-  if (hit && Date.now() - hit.at < MAX_AGE) return hit.by;
+  if (hit && Date.now() - hit.at < MAX_AGE && hit.list) return hit.list;
+  const j = await getJSON(`${KASSAL}?search=${encodeURIComponent(item)}&size=100&sort=price_asc`, { headers: { Authorization: "Bearer " + key, Accept: "application/json" } });
+  const m = matcher(item), fresh = Date.now() - 21 * 864e5, list = [];
+  for (const p of j.data || []) {
+    if (!p.current_price || !p.store || !m(norm(p.name))) continue;
+    if (Date.parse(p.updated_at) < fresh) continue;
+    const chain = chainOf(p.store.name);
+    if (!chain) continue;
+    const nut = {};
+    for (const x of p.nutrition || []) nut[x.code] = `${x.amount} ${x.unit}`;
+    list.push({ id: "k:" + p.id, h: p.name, d: [p.brand, p.weight ? `${p.weight} ${p.weight_unit}` : ""].filter(Boolean).join(", "),
+      p: p.current_price, chain, regular: true, unit: kUnit(p), img: p.image, url: p.url, verified: p.updated_at, nutrition: nut, t: norm(p.name) });
+  }
+  kassalCache[ck] = { at: Date.now(), list };
+  ls.set("tilbud.kassal", kassalCache);
+  return list;
+}
+async function kassalPrices(item) {
   const by = {};
   try {
-    const j = await getJSON(`${KASSAL}?search=${encodeURIComponent(item)}&size=100&sort=price_asc`, { headers: { Authorization: "Bearer " + key, Accept: "application/json" } });
-    const m = matcher(item), fresh = Date.now() - 21 * 864e5;
-    for (const p of j.data || []) {
-      if (!p.current_price || !p.store || !m(norm(p.name))) continue;
-      if (Date.parse(p.updated_at) < fresh) continue;
-      const chain = Object.values(CHAINS).find(c => norm(c[0]) === norm(p.store.name) || norm(c[0]).replace("coop ", "") === norm(p.store.name));
-      if (!chain) continue;
-      const id = "k:" + p.id;
-      if (excluded.has(id)) continue;
-      if (!by[chain[0]] || p.current_price < by[chain[0]].p)
-        by[chain[0]] = { id, h: p.name, d: "Vanlig pris", p: p.current_price, chain: chain[0], regular: true };
+    for (const r of await kassalSearch(item)) {
+      if (excluded.has(r.id)) continue;
+      if (!by[r.chain] || r.p < by[r.chain].p) by[r.chain] = r;
     }
-    kassalCache[ck] = { at: Date.now(), by };
-    ls.set("tilbud.kassal", kassalCache);
   } catch (e) { $("#keyInfo").textContent = "Kassal svarte ikke: " + e.message; }
   return by;
 }
@@ -305,6 +332,11 @@ async function start(force) {
   renderChips(); search(); renderSettings();
   if (err) setStatus(err);
 }
+window.TB = {
+  get offers() { return offers; }, get loadedAt() { return loadedAt; }, city, matcher, norm, kassalSearch, byUnit,
+  hasKassal: () => !!ls.get("tilbud.kkey", ""),
+  setList(items) { $("#list").value = items.join("\n"); document.querySelector('nav [data-v="list"]').click(); calcList(); }
+};
 start(false);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 }
