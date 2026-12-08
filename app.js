@@ -298,7 +298,7 @@ async function calcList() {
   const saved = one && multi && one.found === multi.found ? one.total - multi.total : 0;
   $("#listOut").innerHTML = (one && one.found ? `
     <div class="box"><h2>Billigst i én butikk</h2>
-      <div class="big">${esc(one.stores[0])}</div>${nearest[one.stores[0]] ? `<p class="hint">Nærmeste: ${esc(nearest[one.stores[0]].street)}, ${esc(nearest[one.stores[0]].km.toLocaleString("nb-NO", { maximumFractionDigits: 1 }))} km fra sentrum</p>` : ""}
+      <div class="big">${esc(one.stores[0])}</div>${nearest[one.stores[0]] ? `<p class="hint">Nærmeste: ${esc(nearest[one.stores[0]].street)}, ${esc(nearest[one.stores[0]].km.toLocaleString("nb-NO", { maximumFractionDigits: 1 }))} km fra ${city() === "Trondheim" ? "Tyholtveien" : "sentrum"}</p>` : ""}
       <p class="hint">${one.found} av ${n} varer funnet · ${esc(kr(one.total))}</p>
       ${one.picks.map(lineRow).join("")}
       <p class="lbl">Alle butikker</p>
