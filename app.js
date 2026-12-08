@@ -38,7 +38,9 @@ const ls = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
 };
 
-let offers = [], loadedAt = 0, storeFilter = null;
+let offers = [], loadedAt = 0, storeFilter = null, source = "";
+const slugOf = c => c.toLowerCase().replace(/ø/g, "o").replace(/å/g, "a").replace(/æ/g, "ae").replace(/[^a-z0-9]+/g, "-");
+const histKey = o => `${o.chain}|${String(o.h || "").toLowerCase().replace(/\s+/g, " ").trim()}|${String(o.d || "").toLowerCase().replace(/\s+/g, " ").trim()}`;
 let excluded = new Set(ls.get("tilbud.excluded", []));
 const kassalCache = ls.get("tilbud.kassal", {});
 
@@ -67,8 +69,23 @@ async function loadOffers(force) {
   const [lat, lng] = CITIES[c];
   const cached = ls.get(CACHE_KEY, null);
   if (!force && cached && cached.city === c && cached.radius === radius && Date.now() - cached.at < MAX_AGE) {
-    offers = cached.offers; loadedAt = cached.at; return;
+    offers = cached.offers; loadedAt = cached.at; source = cached.source || "kundeavisene"; return;
   }
+  // 1) Nattlig innhentet data fra repoet (raskt, og har historikk)
+  try {
+    const r = await fetch(`data/offers/${slugOf(c)}.json`, { cache: "no-cache" });
+    if (r.ok) {
+      const j = await r.json();
+      if (Date.now() - Date.parse(j.at) < 30 * 3600e3) {
+        const progOf = Object.fromEntries(Object.values(CHAINS));
+        offers = j.offers.map(o => ({ ...o, prog: progOf[o.chain] || "", t: norm(`${o.h} ${o.d}`) }));
+        loadedAt = Date.parse(j.at); source = "nattlig innhenting";
+        ls.set(CACHE_KEY, { at: loadedAt, city: c, radius, offers, source });
+        return;
+      }
+    }
+  } catch {}
+  // 2) Direkte fra kundeavisene
   setStatus("Henter ukas kundeaviser …");
   const geo = `r_lat=${lat}&r_lng=${lng}&r_radius=${radius}&r_locale=nb_NO`;
   const cats = await getJSON(`${API}catalogs?${geo}&limit=100&order_by=-publication_date`);
@@ -90,8 +107,8 @@ async function loadOffers(force) {
   }));
   const seen = new Set();
   offers = all.filter(o => !seen.has(o.id) && seen.add(o.id));
-  loadedAt = Date.now();
-  ls.set(CACHE_KEY, { at: loadedAt, city: c, radius, offers });
+  loadedAt = Date.now(); source = "kundeavisene direkte";
+  ls.set(CACHE_KEY, { at: loadedAt, city: c, radius, offers, source });
 }
 
 // ---------- Søk ----------
@@ -105,12 +122,24 @@ function matcher(query) {
 
 function setStatus(s) { $("#status").textContent = s; }
 
+function priceNote(o) {
+  if (o.regular) return "";
+  const e = history[histKey(o)];
+  if (!e || !histSpanOk) return "";
+  const prev = e.pts.filter(p => p[3] !== o.id);
+  if (!prev.length) return "Første gang på tilbud siden vi startet";
+  const min = Math.min(...prev.map(p => p[1]));
+  if (o.p < min - 0.01) return `Laveste tilbudspris hittil (før ${kr(min)})`;
+  if (o.p <= min + 0.01) return "Like lavt som tidligere tilbud";
+  return `Har vært billigere: ${kr(min)}`;
+}
 function offerCard(o) {
+  const note = priceNote(o);
   const unit = o.unit ? ` · ${kr(o.unit.v)}/${o.unit.per}` : "";
   const pre = o.pre && o.pre > o.p ? `<s>${esc(kr(o.pre))}</s>` : "";
   const img = o.img ? `<img src="${esc(o.img)}" alt="" loading="lazy">` : `<span></span>`;
   return `<div class="offer">${img}<div><span class="store">${esc(o.chain)}</span>${o.member ? `<span class="tag">${esc(o.prog || "Medlem")}</span>` : ""}
-    <b>${esc(o.h)}</b><small>${esc(o.d)}${esc(unit)}</small><small>${o.regular ? `Vanlig pris · sjekket ${esc(new Date(o.verified).toLocaleDateString("nb-NO", { day: "numeric", month: "short" }))}` : `Tilbud til ${esc(new Date(o.till).toLocaleDateString("nb-NO", { weekday: "short", day: "numeric", month: "short" }))}`}</small></div>
+    <b>${esc(o.h)}</b><small>${esc(o.d)}${esc(unit)}</small>${note ? `<small class="note">${esc(note)}</small>` : ""}<small>${o.regular ? `Vanlig pris · sjekket ${esc(new Date(o.verified).toLocaleDateString("nb-NO", { day: "numeric", month: "short" }))}` : `Tilbud til ${esc(new Date(o.till).toLocaleDateString("nb-NO", { weekday: "short", day: "numeric", month: "short" }))}`}</small></div>
     <div class="price${o.regular ? " reg" : ""}">${esc(o.p.toLocaleString("nb-NO", { minimumFractionDigits: 2 }))}${pre}</div></div>`;
 }
 
@@ -140,8 +169,10 @@ async function search() {
   const chains = new Set(hits.map(o => o.chain));
   const nReg = hits.filter(h => h.regular).length;
   setStatus(hits.length ? `${hits.length - nReg} tilbud${nReg ? ` og ${nReg} vanlige priser` : ""} i ${chains.size} butikker, billigst per kilo/liter øverst` : "");
-  $("#results").innerHTML = hits.length ? hits.slice(0, 150).map(offerCard).join("") :
-    `<div class="empty">Ingen har «${esc(q)}» på tilbud denne uka.</div>`;
+  const tracked = ls.get("tilbud.tracked", {});
+  const follow = `<button class="ghost follow" id="follow">${tracked[norm(q)] ? "★ Du følger «" + esc(q) + "»" : "☆ Følg «" + esc(q) + "» og få beskjed når prisen går ned"}</button>`;
+  $("#results").innerHTML = (hits.length ? follow : "") + (hits.length ? hits.slice(0, 150).map(offerCard).join("") :
+    `<div class="empty">Ingen har «${esc(q)}» på tilbud denne uka.</div>`);
 }
 
 // ---------- Vanlige priser fra Kassal ----------
@@ -183,7 +214,7 @@ async function kassalPrices(item) {
   try {
     for (const r of await kassalSearch(item)) {
       if (excluded.has(r.id)) continue;
-      if (!by[r.chain] || r.p < by[r.chain].p) by[r.chain] = r;
+      if (!by[r.chain] || byUnit(r, by[r.chain]) < 0) by[r.chain] = r;
     }
   } catch (e) { $("#keyInfo").textContent = "Kassal svarte ikke: " + e.message; }
   return by;
@@ -204,7 +235,7 @@ function bestFor(items, stores) {
   let total = 0, found = 0;
   const picks = items.map(it => {
     let best = null;
-    for (const s of stores) { const c = it.by[s]; if (c && (!best || c.p < best.p)) best = c; }
+    for (const s of stores) { const c = it.by[s]; if (c && (!best || byUnit(c, best) < 0)) best = c; }
     if (best) { total += best.p; found++; }
     return { item: it.name, pick: best };
   });
@@ -229,12 +260,14 @@ async function calcList() {
   const items = [];
   for (const name of names) {
     const m = matcher(name), by = {};
+    // Per butikk velges varen med lavest pris per kg/liter (ikke bare lavest pakkepris),
+    // så en liten pålegg-pakke ikke vinner over en vanlig pakke. Åpenbart ikke-mat (over 800 kr) hoppes over.
     for (const o of offers) {
-      if (excluded.has(o.id) || !m(o.t)) continue;
-      if (!by[o.chain] || o.p < by[o.chain].p) by[o.chain] = o;
+      if (excluded.has(o.id) || o.p > 800 || !m(o.t)) continue;
+      if (!by[o.chain] || byUnit(o, by[o.chain]) < 0) by[o.chain] = o;
     }
     const reg = await kassalPrices(name);
-    for (const [c, r] of Object.entries(reg)) { if (!by[c] || r.p < by[c].p) by[c] = r; if (!chains.includes(c)) chains.push(c); }
+    for (const [c, r] of Object.entries(reg)) { if (!by[c] || byUnit(r, by[c]) < 0) by[c] = r; if (!chains.includes(c)) chains.push(c); }
     items.push({ name, by });
   }
   // Én butikk
@@ -269,10 +302,61 @@ async function calcList() {
     `<p class="hint">Varer uten tilbud teller bare med hvis Kassal har vanlig pris. Trykk ✕ hvis et treff er feil vare.</p>`;
 }
 
+// ---------- Historikk og varsler ----------
+let history = {}, histSpanOk = false, histStart = null;
+async function loadHistory() {
+  history = {}; histSpanOk = false; histStart = null;
+  try {
+    const r = await fetch(`data/history/${slugOf(city())}.json`, { cache: "no-cache" });
+    if (!r.ok) return;
+    history = await r.json();
+    let first = null;
+    for (const e of Object.values(history)) for (const p of e.pts) if (!first || p[0] < first) first = p[0];
+    histStart = first;
+    histSpanOk = !!first && Date.now() - Date.parse(first) >= 28 * 864e5;
+  } catch {}
+}
+function bestNow(q) {
+  const m = matcher(q);
+  return offers.filter(o => m(o.t)).sort(byUnit)[0] || null;
+}
+function checkTracked() {
+  const tracked = ls.get("tilbud.tracked", {}), alerts = [];
+  for (const [q, t] of Object.entries(tracked)) {
+    const b = bestNow(t.q);
+    if (!b) continue;
+    const v = b.unit ? b.unit.v : b.p, was = t.v;
+    if (was != null && v < was - 0.01) alerts.push(`${t.q}: nå ${kr(b.p)} hos ${b.chain}${b.unit ? ` (${kr(b.unit.v)}/${b.unit.per})` : ""}`);
+    tracked[q] = { ...t, v, seen: Date.now() };
+  }
+  ls.set("tilbud.tracked", tracked);
+  $("#alerts").innerHTML = alerts.length ? `<div class="alert"><b>Billigere nå</b>${alerts.map(a => `<div>${esc(a)}</div>`).join("")}<button class="x" id="closeAlert" aria-label="Lukk">✕</button></div>` : "";
+  renderTracked();
+}
+function renderTracked() {
+  const tracked = ls.get("tilbud.tracked", {});
+  const rows = Object.entries(tracked).map(([k, t]) => {
+    const b = bestNow(t.q);
+    return `<div class="row"><span>${esc(t.q)}<small>${b ? `${esc(b.chain)}: ${esc(b.h)}` : "Ikke på tilbud nå"}</small></span><span class="p">${b ? esc(kr(b.p)) : "–"}</span><button class="x" data-unfollow="${esc(k)}" aria-label="Slutt å følge">✕</button></div>`;
+  });
+  $("#trackedList").innerHTML = rows.length ? rows.join("") : `<p class="hint">Du følger ingen varer ennå. Søk etter en vare og trykk «Følg».</p>`;
+}
+function histSearch() {
+  const q = $("#hq").value.trim(), m = matcher(q);
+  const info = histStart ? `Historikken startet ${new Date(histStart).toLocaleDateString("nb-NO", { day: "numeric", month: "long" })}.` + (histSpanOk ? "" : " Det er for lite historikk til å si om et tilbud er godt ennå; det trengs minst fire uker.") : "Ingen historikk ennå. Den bygges opp hver natt fra nå av.";
+  $("#histInfo").textContent = info;
+  if (!q) { $("#histOut").innerHTML = ""; return; }
+  const rows = Object.values(history).filter(e => m(String(`${e.h} ${e.d}`).toLowerCase())).slice(0, 60);
+  $("#histOut").innerHTML = rows.length ? rows.map(e => {
+    const pts = e.pts.map(p => `<div class="rank"><span>${esc(new Date(p[0]).toLocaleDateString("nb-NO", { day: "numeric", month: "short", year: "2-digit" }))}</span><span>${esc(kr(p[1]))}${p[2] ? ` · ${esc(kr(p[2]))}/kg-l` : ""}</span></div>`).join("");
+    return `<div class="box"><span class="store">${esc(e.chain)}</span><h2 style="font-size:17px">${esc(e.h)}</h2><p class="hint">${esc(e.d)} · ${e.pts.length} ${e.pts.length === 1 ? "gang" : "ganger"} på tilbud</p>${pts}</div>`;
+  }).join("") : `<div class="empty">Ingen historikk for «${esc(q)}» ennå.</div>`;
+}
+
 // ---------- Innstillinger ----------
 function renderSettings() {
   const chains = [...new Set(offers.map(o => o.chain))].sort();
-  $("#dataInfo").textContent = loadedAt ? `${offers.length} tilbud fra ${chains.join(", ")}. Hentet ${new Date(loadedAt).toLocaleString("nb-NO")}. Oppdateres automatisk når appen åpnes.` : "Ikke hentet ennå.";
+  $("#dataInfo").textContent = loadedAt ? `${offers.length} tilbud fra ${chains.join(", ")}. Hentet ${new Date(loadedAt).toLocaleString("nb-NO")} fra ${source}. Oppdateres automatisk.` : "Ikke hentet ennå.";
   $("#radius").value = String(ls.get("tilbud.radius", 6000));
   $("#city").value = city() || "";
   $("#sub").textContent = city() ? `Kundeaviser i ${city()} · trykk for å bytte by` : "Velg by for å komme i gang";
@@ -285,6 +369,7 @@ document.querySelectorAll("nav button").forEach(b => b.addEventListener("click",
   document.querySelectorAll("nav button").forEach(x => x.classList.toggle("on", x === b));
   document.querySelectorAll(".view").forEach(v => v.classList.toggle("on", v.id === "v-" + b.dataset.v));
   if (b.dataset.v === "set") renderSettings();
+  if (b.dataset.v === "hist") { renderTracked(); histSearch(); }
   scrollTo(0, 0);
 }));
 let t;
@@ -294,6 +379,21 @@ $("#storeChips").addEventListener("click", e => {
   storeFilter = b.dataset.c || null; renderChips(); search();
 });
 $("#calc").addEventListener("click", calcList);
+$("#results").addEventListener("click", e => {
+  if (!e.target.closest("#follow")) return;
+  const q = $("#q").value.trim(); if (!q) return;
+  const tracked = ls.get("tilbud.tracked", {}), k = norm(q);
+  if (tracked[k]) delete tracked[k];
+  else { const b = bestNow(q); tracked[k] = { q, v: b ? (b.unit ? b.unit.v : b.p) : null, seen: Date.now() }; }
+  ls.set("tilbud.tracked", tracked); search(); renderTracked();
+});
+document.addEventListener("click", e => {
+  if (e.target.closest("#closeAlert")) $("#alerts").innerHTML = "";
+  const u = e.target.closest("[data-unfollow]");
+  if (u) { const t = ls.get("tilbud.tracked", {}); delete t[u.dataset.unfollow]; ls.set("tilbud.tracked", t); renderTracked(); }
+});
+let ht;
+$("#hq").addEventListener("input", () => { clearTimeout(ht); ht = setTimeout(histSearch, 200); });
 $("#listOut").addEventListener("click", e => {
   const b = e.target.closest("[data-x]"); if (!b) return;
   excluded.add(b.dataset.x); ls.set("tilbud.excluded", [...excluded]); calcList();
@@ -301,7 +401,7 @@ $("#listOut").addEventListener("click", e => {
 $("#refresh").addEventListener("click", () => start(true));
 $("#city").innerHTML = `<option value="" disabled>Velg by</option>` + Object.keys(CITIES).sort((a, b) => a.localeCompare(b, "nb")).map(c => `<option>${esc(c)}</option>`).join("");
 $("#city").addEventListener("change", e => {
-  ls.set("tilbud.city", e.target.value); offers = []; storeFilter = null;
+  ls.set("tilbud.city", e.target.value); ls.set(CACHE_KEY, null); offers = []; storeFilter = null;
   for (const k in kassalCache) delete kassalCache[k];
   $("#firstRun").hidden = true; start(true);
 });
@@ -329,7 +429,10 @@ async function start(force) {
     if (c) { offers = c.offers; loadedAt = c.at; }
     err = "Fikk ikke hentet nye tilbud (" + e.message + "). " + (c ? "Viser sist lagrede." : "Prøv igjen senere.");
   }
-  renderChips(); search(); renderSettings();
+  const now = Date.now();
+  offers = offers.filter(o => !o.till || Date.parse(o.till) >= now);
+  await loadHistory();
+  renderChips(); search(); renderSettings(); checkTracked();
   if (err) setStatus(err);
 }
 window.TB = {
