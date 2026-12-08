@@ -87,6 +87,8 @@ nav button.on{color:var(--red);box-shadow:inset 0 3px 0 var(--red)}
 .follow{width:100%;margin:4px 0 6px;font-size:15px}
 .alert{position:relative;background:var(--yellow);color:#1b1b1b;border-radius:14px;padding:12px 48px 12px 14px;margin-bottom:10px;font-size:15px}
 .alert .x{position:absolute;top:8px;right:8px;color:#1b1b1b;border-color:#1b1b1b55}
+.cityhits{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.cityhits .chip{min-height:40px}
 .empty{text-align:center;color:var(--muted);padding:30px 10px}
 @media(prefers-reduced-motion:no-preference){.offer,.box{animation:in .18s ease-out}@keyframes in{from{opacity:0;transform:translateY(4px)}}}
 </style>
@@ -139,8 +141,10 @@ nav button.on{color:var(--red);box-shadow:inset 0 3px 0 var(--red)}
     <div class="box" id="firstRun" hidden><h2>Velkommen!</h2><p class="hint">Velg byen du handler i. Appen husker den til du bytter selv.</p></div>
     <div class="box">
       <h2>By</h2>
-      <label class="lbl" for="city">Byen du handler i</label>
-      <select id="city"></select>
+      <p class="hint" id="cityNow"></p>
+      <label class="lbl" for="citySearch">Søk etter by</label>
+      <input type="search" id="citySearch" placeholder="Skriv bynavn, f.eks. Bodø" autocomplete="off" enterkeyhint="search">
+      <div id="cityHits" class="cityhits"></div>
     </div>
     <div class="box">
       <h2>Data</h2>
@@ -182,7 +186,7 @@ nav button.on{color:var(--red);box-shadow:inset 0 3px 0 var(--red)}
   <button data-v="hist">Historikk</button>
   <button data-v="set">Oppsett</button>
 </nav>
-<script src="app.js?v=7"></script>
-<script type="module" src="ai.js?v=7"></script>
+<script src="app.js?v=8"></script>
+<script type="module" src="ai.js?v=8"></script>
 </body>
 </html>
