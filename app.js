@@ -180,7 +180,7 @@ function offerCard(o) {
   const pre = o.pre && o.pre > o.p ? `<s>${esc(kr(o.pre))}</s>` : "";
   const img = o.img ? `<img src="${esc(o.img)}" alt="" loading="lazy">` : `<span></span>`;
   return `<div class="offer">${img}<div><span class="store">${esc(o.chain)}</span>${kmTag(o.chain)}${o.member ? `<span class="tag">${esc(o.prog || "Medlem")}</span>` : ""}
-    <b>${esc(o.h)}</b><small>${esc(o.d)}</small>${o.unit ? `<small class="up">${esc(kr(o.unit.v))}/${esc(o.unit.per)}</small>` : ""}${note ? `<small class="note">${esc(note)}</small>` : ""}<small>${o.regular ? `Vanlig pris · sjekket ${esc(new Date(o.verified).toLocaleDateString("nb-NO", { day: "numeric", month: "short" }))}` : `Tilbud til ${esc(new Date(o.till).toLocaleDateString("nb-NO", { weekday: "short", day: "numeric", month: "short" }))}`}</small></div>
+    <b>${esc(o.h)}</b><small>${esc(o.d)}</small>${o.unit ? `<small class="up">${esc(kr(o.unit.v))}/${esc(o.unit.per)}</small>` : ""}${note ? `<small class="note">${esc(note)}</small>` : ""}<small>${o.receipt ? `Vanlig pris fra din kvittering ${esc(new Date(o.verified).toLocaleDateString("nb-NO", { day: "numeric", month: "short" }))}` : o.regular ? `Vanlig pris · sjekket ${esc(new Date(o.verified).toLocaleDateString("nb-NO", { day: "numeric", month: "short" }))}` : `Tilbud til ${esc(new Date(o.till).toLocaleDateString("nb-NO", { weekday: "short", day: "numeric", month: "short" }))}`}</small></div>
     <div class="price${o.regular ? " reg" : ""}">${esc(o.p.toLocaleString("nb-NO", { minimumFractionDigits: 2 }))}${pre}</div></div>`;
 }
 
@@ -195,6 +195,7 @@ async function search() {
   const q = $("#q").value.trim(), seq = ++searchSeq;
   const m = matcher(q);
   let hits = q ? offers.filter(o => m(o.t)) : [];
+  if (q) hits = hits.concat(receiptSearch(q));
   if (q && ls.get("tilbud.kkey", "")) {
     try { hits = hits.concat(await kassalSearch(q)); } catch {}
     if (seq !== searchSeq) return;
@@ -253,8 +254,25 @@ async function kassalSearch(item) {
   ls.set("tilbud.kassal", kassalCache);
   return list;
 }
+// Vanlige priser fra brukerens egne kvitteringer (siste 120 dager; nyeste pris per vare og butikk)
+let receiptRows = [];
+function refreshReceipts() {
+  const cutoff = Date.now() - 120 * 864e5, seen = new Set();
+  receiptRows = [];
+  const rs = ls.get("tilbud.receipts", []).filter(r => r.chain && Date.parse(r.date) >= cutoff).sort((a, b) => b.date.localeCompare(a.date));
+  for (const r of rs) for (const it of r.items) {
+    if (it.rabattert) continue; // rabatterte priser er ikke vanlige priser
+    const k = r.chain + "|" + norm(it.navn);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    receiptRows.push({ id: "r:" + k, h: it.navn, d: it.kilopris ? "Løsvekt" : "", p: it.pris, chain: r.chain, regular: true, receipt: true,
+      unit: it.kilopris ? { per: "kg", v: it.pris } : statedUnit(it.navn) , verified: r.date, t: norm(it.navn) });
+  }
+}
+const receiptSearch = q => { const m = matcher(q); return receiptRows.filter(r => m(r.t)); };
 async function kassalPrices(item) {
   const by = {};
+  for (const r of receiptSearch(item)) if (!excluded.has(r.id) && (!by[r.chain] || byUnit(r, by[r.chain]) < 0)) by[r.chain] = r;
   try {
     for (const r of await kassalSearch(item)) {
       if (excluded.has(r.id)) continue;
@@ -507,9 +525,10 @@ async function start(force) {
 }
 window.TB = {
   get offers() { return offers; }, get loadedAt() { return loadedAt; }, city, matcher, norm, kassalSearch, byUnit, kindOf, byKindUnit,
-  hasKassal: () => !!ls.get("tilbud.kkey", ""),
+  hasKassal: () => !!ls.get("tilbud.kkey", ""), receiptSearch, refreshReceipts: () => { refreshReceipts(); search(); },
   setList(items) { $("#list").value = items.join("\n"); document.querySelector('nav [data-v="list"]').click(); calcList(); }
 };
+refreshReceipts();
 start(false);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 }

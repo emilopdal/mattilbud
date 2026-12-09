@@ -26,6 +26,7 @@ const searchTool = betaTool({
     const TB = window.TB, m = TB.matcher(sokeord);
     let hits = TB.offers.filter(o => m(o.t));
     let note = TB.hasKassal() ? "" : "Ingen Kassal-nøkkel: vanlige priser mangler, bare tilbud er med.";
+    hits = hits.concat(TB.receiptSearch(sokeord));
     try { hits = hits.concat(await TB.kassalSearch(sokeord)); } catch (e) { note = "Kassal svarte ikke: " + e.message; }
     hits.sort(TB.byKindUnit(sokeord));
     const rows = hits.slice(0, Math.min(maks || 15, 40)).map(o => ({
@@ -58,7 +59,7 @@ Regler:
 - Bruk bare priser du får fra verktøyet sok_priser. Finn aldri på priser, butikker eller næringsinnhold.
 - Sammenlign på pris per kg/liter når det finnes, og vis også pakkeprisen. Et tilbud er ikke billigst bare fordi det er tilbud.
 - Si alltid butikk, pris, pakningsstørrelse, om det er tilbud eller vanlig pris, og når tilbudet varer til.
-- REMA 1000, KIWI og Coop har bare tilbudspriser i dataene; vanlige priser fra dem er ukjente. Si det når det påvirker svaret.
+- REMA 1000, KIWI og Coop har bare tilbudspriser i dataene, med mindre brukeren har lest inn en kvittering derfra (type «vanlig pris fra brukerens kvittering», med dato). Ellers er vanlige priser fra dem ukjente; si det når det påvirker svaret.
 - Skill tydelig mellom samme vare og en lignende erstatning.
 - Næringsinnhold er bare verifisert når det kommer fra verktøyet; ellers si at det er et anslag.
 - Svar kort på norsk bokmål, med en enkel liste. Ingen tabeller.`;

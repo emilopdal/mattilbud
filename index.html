@@ -89,6 +89,8 @@ nav button.on{color:var(--red);box-shadow:inset 0 3px 0 var(--red)}
 .alert .x{position:absolute;top:8px;right:8px;color:#1b1b1b;border-color:#1b1b1b55}
 .cityhits{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .cityhits .chip{min-height:40px}
+.filebtn{display:flex;align-items:center;justify-content:center;border-radius:12px;font-weight:700;min-height:44px;cursor:pointer}
+details.box summary{cursor:pointer;min-height:32px}
 .empty{text-align:center;color:var(--muted);padding:30px 10px}
 @media(prefers-reduced-motion:no-preference){.offer,.box{animation:in .18s ease-out}@keyframes in{from{opacity:0;transform:translateY(4px)}}}
 </style>
@@ -131,6 +133,12 @@ nav button.on{color:var(--red);box-shadow:inset 0 3px 0 var(--red)}
 
   <section class="view" id="v-hist">
     <div class="box"><h2>Varer du følger</h2><div id="trackedList"></div></div>
+    <div class="box"><h2>Dine kvitteringer</h2>
+      <p class="hint">Ta bilde av en kvittering, så lærer appen de vanlige prisene i den butikken. Det fyller hullet for REMA, KIWI og Coop, som ikke deler hyllepriser. Krever Claude-nøkkel.</p>
+      <label class="primary filebtn">Les inn kvittering<input type="file" id="receiptFile" accept="image/*" hidden></label>
+      <p class="status" id="receiptStatus"></p>
+      <div id="receipts"></div>
+    </div>
     <label class="lbl" for="hq">Se tidligere tilbud på en vare</label>
     <input type="search" id="hq" placeholder="F.eks. kjøttdeig" autocomplete="off">
     <p class="status" id="histInfo"></p>
@@ -186,7 +194,8 @@ nav button.on{color:var(--red);box-shadow:inset 0 3px 0 var(--red)}
   <button data-v="hist">Historikk</button>
   <button data-v="set">Oppsett</button>
 </nav>
-<script src="app.js?v=9"></script>
-<script type="module" src="ai.js?v=9"></script>
+<script src="app.js?v=10"></script>
+<script type="module" src="ai.js?v=10"></script>
+<script type="module" src="receipt.js?v=10"></script>
 </body>
 </html>
