@@ -65,6 +65,7 @@ Regler:
 - Svar kort på norsk bokmål, med en enkel liste. Ingen tabeller.`;
 
 function addMsg(role, html) {
+  $("#home").hidden = true; $("#examples").hidden = true;
   const d = document.createElement("div");
   d.className = "msg " + role;
   d.innerHTML = html;
@@ -120,7 +121,7 @@ $("#askForm").addEventListener("submit", e => {
   ask(t);
 });
 document.querySelectorAll("[data-ask]").forEach(b => b.addEventListener("click", () => ask(b.dataset.ask)));
-$("#newChat").addEventListener("click", () => { history = []; $("#chat").innerHTML = ""; });
+$("#newChat").addEventListener("click", () => { history = []; $("#chat").innerHTML = ""; $("#home").hidden = false; $("#examples").hidden = false; });
 $("#saveCKey").addEventListener("click", () => {
   try { localStorage.setItem(KEY, $("#ckey").value.trim()); } catch {}
   $("#ckey").value = "";

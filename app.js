@@ -368,7 +368,7 @@ async function calcList() {
     <div class="box"><h2>Billigst fordelt på flere butikker</h2>
       <div class="big">${esc(kr(multi.total))}</div>
       <p class="hint">${multi.found} av ${n} varer · ${new Set(multi.picks.filter(p => p.pick).map(p => p.pick.chain)).size} butikker${saved > 0.5 ? ` · sparer ${esc(kr(saved))} mot én butikk` : ""}</p>
-      ${group.map(([c, ps]) => `<p class="lbl">${esc(c)}${kmTag(c)}</p>${ps.map(lineRow).join("")}`).join("")}
+      ${group.map(([c, ps]) => `<p class="lbl">${esc(c)}${kmTag(c, true)}</p>${ps.map(lineRow).join("")}`).join("")}
     </div>` : "") +
     `<button class="ghost" id="copyPlan" style="width:100%">Kopier handleplanen</button>
     <p class="hint">Varer uten tilbud teller bare med hvis det finnes en vanlig pris (Kassal eller dine kvitteringer). Trykk ✕ hvis et treff er feil vare.</p>`;
@@ -386,7 +386,7 @@ async function loadStores() {
     for (const st of (await r.json()).stores) if (!nearest[st.chain]) nearest[st.chain] = st;
   } catch {}
 }
-const kmTag = chain => nearest[chain] ? `<span class="km">${esc(nearest[chain].km.toLocaleString("nb-NO", { maximumFractionDigits: 1 }))} km · ${esc(nearest[chain].street || "")}</span>` : "";
+const kmTag = (chain, full) => nearest[chain] ? `<span class="km">${esc(nearest[chain].km.toLocaleString("nb-NO", { maximumFractionDigits: 1 }))} km${full ? ` · ${esc(nearest[chain].street || "")}` : ""}</span>` : "";
 async function loadHistory() {
   history = {}; histSpanOk = false; histStart = null;
   try {
