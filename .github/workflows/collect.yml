@@ -2,6 +2,7 @@ name: Hent priser
 on:
   schedule:
     - cron: "17 3 * * *"   # hver natt ca. kl. 04/05 norsk tid
+    - cron: "47 14 * * *"  # reserve om ettermiddagen, i tilfelle GitHub hopper over nattkjøringen
   workflow_dispatch:
 permissions:
   contents: write
