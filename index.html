@@ -91,6 +91,7 @@ nav button.on{color:var(--red);box-shadow:inset 0 3px 0 var(--red)}
 .cityhits .chip{min-height:40px}
 .filebtn{display:flex;align-items:center;justify-content:center;border-radius:12px;font-weight:700;min-height:44px;cursor:pointer}
 details.box summary{cursor:pointer;min-height:32px}
+.offer{position:relative}.off{position:absolute;top:6px;left:6px;background:var(--red);color:#fff;font-weight:900;font-size:12px;border-radius:6px;padding:1px 5px}
 .empty{text-align:center;color:var(--muted);padding:30px 10px}
 @media(prefers-reduced-motion:no-preference){.offer,.box{animation:in .18s ease-out}@keyframes in{from{opacity:0;transform:translateY(4px)}}}
 </style>
@@ -100,6 +101,7 @@ details.box summary{cursor:pointer;min-height:32px}
 <main>
   <div id="alerts"></div>
   <section class="view on" id="v-ask">
+    <div id="home"></div>
     <div id="chat"></div>
     <div class="chips" id="examples">
       <button class="chip" data-ask="Hvor er kylling billigst denne uka?">Billigste kylling</button>
@@ -123,8 +125,8 @@ details.box summary{cursor:pointer;min-height:32px}
   </section>
 
   <section class="view" id="v-list">
-    <label class="lbl" for="list">Handleliste, én vare per linje</label>
-    <textarea id="list" placeholder="kylling&#10;melk&#10;egg&#10;bananer&#10;kaffe"></textarea>
+    <label class="lbl" for="list">Handleliste, én vare per linje (skriv «2 melk» for antall)</label>
+    <textarea id="list" placeholder="kylling&#10;2 melk&#10;egg&#10;bananer&#10;kaffe"></textarea>
     <label class="lbl" for="maxStores">Hvor mange butikker vil du gå i?</label>
     <select id="maxStores"><option value="2">Maks 2 butikker</option><option value="3">Maks 3 butikker</option><option value="99" selected>Så mange som trengs</option></select>
     <button class="primary" id="calc">Finn billigste</button>
@@ -194,8 +196,8 @@ details.box summary{cursor:pointer;min-height:32px}
   <button data-v="hist">Historikk</button>
   <button data-v="set">Oppsett</button>
 </nav>
-<script src="app.js?v=10"></script>
-<script type="module" src="ai.js?v=10"></script>
-<script type="module" src="receipt.js?v=10"></script>
+<script src="app.js?v=11"></script>
+<script type="module" src="ai.js?v=11"></script>
+<script type="module" src="receipt.js?v=11"></script>
 </body>
 </html>

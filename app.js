@@ -298,8 +298,8 @@ function bestFor(items, stores) {
   const picks = items.map(it => {
     let best = null;
     for (const s of stores) { const c = it.by[s]; if (c && (!best || it.cmp(c, best) < 0)) best = c; }
-    if (best) { total += best.p; found++; if (best.like) like++; }
-    return { item: it.name, pick: best };
+    if (best) { total += best.p * it.qty; found++; if (best.like) like++; }
+    return { item: it.qty > 1 ? `${it.qty} × ${it.name}` : it.name, qty: it.qty, pick: best };
   });
   return { stores, total, found, like, exact: found - like, picks };
 }
@@ -310,11 +310,19 @@ function lineRow(p) {
   if (!p.pick) return `<div class="row"><span class="missing">${esc(p.item)}: ikke funnet</span><span></span><span></span></div>`;
   const o = p.pick;
   return `<div class="row"><span>${esc(p.item)}<small>${esc(o.h)}${o.regular ? (o.receipt ? " · din kvittering" : " · vanlig pris") : " · tilbud"}${o.like ? " · lignende vare" : ""}${o.member ? " · medlemspris" : ""}</small></span>
-    <span class="p">${esc(kr(o.p))}</span><button class="x" data-x="${esc(o.id)}" aria-label="Ikke denne varen">✕</button></div>`;
+    <span class="p">${esc(kr(o.p * (p.qty || 1)))}</span><button class="x" data-x="${esc(o.id)}" aria-label="Ikke denne varen">✕</button></div>`;
 }
 
+let lastPlan = "";
 async function calcList() {
-  const names = $("#list").value.split(/\n|,/).map(s => s.trim()).filter(Boolean);
+  const parsed = $("#list").value.split(/\n|,/).map(s => s.trim()).filter(Boolean).map(line => {
+    let m = line.match(/^(\d+)\s*(?:x|stk\.?|pk\.?)?\s+(.+)$/i) || line.match(/^(\d+)x(.+)$/i);
+    if (m) return { name: m[2].trim(), qty: +m[1] };
+    m = line.match(/^(.+?)\s*(?:x|×)\s*(\d+)$/i);
+    if (m) return { name: m[1].trim(), qty: +m[2] };
+    return { name: line, qty: 1 };
+  });
+  const names = parsed.map(x => x.name), qtys = Object.fromEntries(parsed.map(x => [x.name, Math.min(x.qty, 50)]));
   ls.set("tilbud.list", $("#list").value);
   if (!names.length) { $("#listOut").innerHTML = `<div class="empty">Skriv inn noen varer først.</div>`; return; }
   $("#listOut").innerHTML = `<div class="status">Regner ut …</div>`;
@@ -331,7 +339,7 @@ async function calcList() {
     const reg = await kassalPrices(name);
     for (const [c, r] of Object.entries(reg)) { if (!by[c] || cmp(r, by[c]) < 0) by[c] = r; if (!chains.includes(c)) chains.push(c); }
     for (const c in by) by[c] = { ...by[c], like: kindOf(by[c], name) < 2 };
-    items.push({ name, by, cmp });
+    items.push({ name, by, cmp, qty: qtys[name] || 1 });
   }
   // Én butikk
   const singles = chains.map(c => bestFor(items, [c])).sort((a, b) => b.exact - a.exact || b.found - a.found || a.total - b.total);
@@ -362,7 +370,9 @@ async function calcList() {
       <p class="hint">${multi.found} av ${n} varer · ${new Set(multi.picks.filter(p => p.pick).map(p => p.pick.chain)).size} butikker${saved > 0.5 ? ` · sparer ${esc(kr(saved))} mot én butikk` : ""}</p>
       ${group.map(([c, ps]) => `<p class="lbl">${esc(c)}${kmTag(c)}</p>${ps.map(lineRow).join("")}`).join("")}
     </div>` : "") +
-    `<p class="hint">Varer uten tilbud teller bare med hvis Kassal har vanlig pris. Trykk ✕ hvis et treff er feil vare.</p>`;
+    `<button class="ghost" id="copyPlan" style="width:100%">Kopier handleplanen</button>
+    <p class="hint">Varer uten tilbud teller bare med hvis det finnes en vanlig pris (Kassal eller dine kvitteringer). Trykk ✕ hvis et treff er feil vare.</p>`;
+  lastPlan = multi && multi.found ? group.map(([c, ps]) => `${c}:\n` + ps.map(p => `- ${p.item}${p.pick ? `: ${p.pick.h} ${kr(p.pick.p * (p.qty || 1))}` : ""}`).join("\n")).join("\n\n") + `\n\nTotalt ${kr(multi.total)}` : "";
 }
 
 // ---------- Historikk og varsler ----------
@@ -426,6 +436,27 @@ function histSearch() {
   }).join("") : `<div class="empty">Ingen historikk for «${esc(q)}» ennå.</div>`;
 }
 
+// ---------- Forside: ukas største rabatter og siste søk ----------
+function renderHome() {
+  const recent = ls.get("tilbud.recent", []);
+  const now = Date.now();
+  const deals = offers.filter(o => o.pre && o.pre > o.p && o.p < 400 && o.unit && Date.parse(o.from || 0) <= now)
+    .map(o => ({ o, off: 1 - o.p / o.pre })).filter(x => x.off >= 0.2 && x.off < 0.8)
+    .sort((a, b) => b.off - a.off);
+  const seen = new Set(), top = [];
+  for (const d of deals) { const k = d.o.chain + norm(d.o.h); if (!seen.has(k)) { seen.add(k); top.push(d); } if (top.length >= 8) break; }
+  const list = ls.get("tilbud.list", "").split(/\n/).filter(Boolean);
+  $("#home").innerHTML = `
+    ${recent.length ? `<p class="lbl">Siste søk</p><div class="chips">${recent.map(q => `<button class="chip" data-recent="${esc(q)}">${esc(q)}</button>`).join("")}</div>` : ""}
+    ${list.length ? `<div class="box"><h2>Handlelista di</h2><p class="hint">${esc(list.slice(0, 8).join(", "))}${list.length > 8 ? " …" : ""}</p><button class="ghost" data-golist="1">Finn billigste butikk</button></div>` : ""}
+    ${top.length ? `<p class="lbl">Største rabatter denne uka</p>${top.map(d => offerCard(d.o).replace('<div class="price', `<div class="off">-${Math.round(d.off * 100)}%</div><div class="price`)).join("")}<p class="hint">Rabatt i forhold til førprisen butikken oppgir. Sjekk pris per kilo før du handler.</p>` : ""}`;
+}
+function rememberSearch(q) {
+  q = q.trim(); if (q.length < 2) return;
+  const r = ls.get("tilbud.recent", []).filter(x => norm(x) !== norm(q));
+  r.unshift(q); ls.set("tilbud.recent", r.slice(0, 8));
+}
+
 // ---------- Innstillinger ----------
 function renderSettings() {
   const chains = [...new Set(offers.map(o => o.chain))].sort();
@@ -444,10 +475,17 @@ document.querySelectorAll("nav button").forEach(b => b.addEventListener("click",
   document.querySelectorAll(".view").forEach(v => v.classList.toggle("on", v.id === "v-" + b.dataset.v));
   if (b.dataset.v === "set") renderSettings();
   if (b.dataset.v === "hist") { renderTracked(); histSearch(); }
+  if (b.dataset.v === "ask") renderHome();
   scrollTo(0, 0);
 }));
 let t;
-$("#q").addEventListener("input", () => { clearTimeout(t); t = setTimeout(search, 150); });
+let rt;
+$("#q").addEventListener("input", () => { clearTimeout(t); t = setTimeout(search, 150); clearTimeout(rt); rt = setTimeout(() => rememberSearch($("#q").value), 1500); });
+$("#home").addEventListener("click", e => {
+  const r = e.target.closest("[data-recent]");
+  if (r) { document.querySelector('nav [data-v="search"]').click(); $("#q").value = r.dataset.recent; search(); return; }
+  if (e.target.closest("[data-golist]")) { document.querySelector('nav [data-v="list"]').click(); calcList(); }
+});
 $("#storeChips").addEventListener("click", e => {
   const b = e.target.closest(".chip"); if (!b) return;
   storeFilter = b.dataset.c || null; renderChips(); search();
@@ -468,7 +506,11 @@ document.addEventListener("click", e => {
 });
 let ht;
 $("#hq").addEventListener("input", () => { clearTimeout(ht); ht = setTimeout(histSearch, 200); });
-$("#listOut").addEventListener("click", e => {
+$("#listOut").addEventListener("click", async e => {
+  if (e.target.closest("#copyPlan")) {
+    try { await navigator.clipboard.writeText(lastPlan); e.target.textContent = "Kopiert!"; } catch { e.target.textContent = "Kunne ikke kopiere"; }
+    return;
+  }
   const b = e.target.closest("[data-x]"); if (!b) return;
   excluded.add(b.dataset.x); ls.set("tilbud.excluded", [...excluded]); calcList();
 });
@@ -520,7 +562,7 @@ async function start(force) {
   const now = Date.now();
   offers = offers.filter(o => !o.till || Date.parse(o.till) >= now);
   await Promise.all([loadHistory(), loadStores()]);
-  renderChips(); search(); renderSettings(); checkTracked();
+  renderChips(); search(); renderSettings(); checkTracked(); renderHome();
   if (err) setStatus(err);
 }
 window.TB = {
