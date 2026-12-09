@@ -136,11 +136,31 @@ async function loadOffers(force) {
 // ---------- Søk ----------
 // Rangering: lavest pris per kg/liter først; varer uten mål kommer etter, sortert på pakkepris.
 const byUnit = (a, b) => (a.unit ? 0 : 1) - (b.unit ? 0 : 1) || (a.unit && b.unit ? a.unit.v - b.unit.v : a.p - b.p);
+// Enkel norsk stamme: «bananer» -> «banan», «egget» -> «egg», så flertall og bestemt form treffer.
+const stem = w => (w.length > 4 ? w.replace(/(ene|er|en|et|a|e|r)$/, "") : w);
+const words = q => norm(q).split(/[^a-zæøåäöü0-9]+/).filter(Boolean);
+// Treff når et ord i teksten begynner med søkeordet («melk» -> «melkesjokolade»)
+// eller slutter med det i et sammensatt ord («melk» -> «lettmelk», «egg» -> «gårdsegg», men ikke «legg»).
+const hit = (t, w) => t.startsWith(w) || (w.length >= 4 && t.length - w.length >= 3 && t.endsWith(w));
 function matcher(query) {
-  const words = norm(query).split(/\s+/).filter(Boolean);
-  const res = words.map(w => new RegExp("(^|[^a-zæøå0-9])" + w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-  return t => res.length > 0 && res.every(r => r.test(t));
+  const ws = words(query).map(stem);
+  return text => ws.length > 0 && (toks => ws.every(w => toks.some(t => hit(t, w) || hit(stem(t), w))))(words(text));
 }
+// 2 = riktig vare: søkeordet står i varenavnet («kyllingfilet», «lettmelk» for «melk»)
+// 1 = lignende: ordet står bare i beskrivelsen, eller varen er noe annet laget av den
+//     («melkesjokolade», «laksburger», kattemat). Brukeren kan alltid skjule feil treff med ✕.
+const OTHER = /(sjokolade|kjeks|godteri|drops|snacks|chips|dreamies|whiskas|felix|kattemat|hundemat|hundesnacks|burger|pizza|suppe|saus|dressing|krydder|mix|pålegg|postei|salat|is|smak|kake|vaffel|bar|shampo|såpe|lys|maskin|trimmer|panne|gryte|kopp|kopper|spill|lego|leke|leker|vegg|bok|kjele|kanne|termos|brett|fat|bolle|kniv|lampe|pute|teppe|håndkle|sko|jakke|genser|kabel|lader|stativ|boks|form|beger)$/;
+function kindOf(o, query) {
+  if (o.p > 800) return 1; // dagligvarer koster sjelden så mye; som regel elektronikk o.l. fra Obs
+  const toks = words(o.h), qs = words(query).map(stem);
+  // Korte ord («ris», «ost», «egg») må stå alene, ellers blir «risgrøt» og «skjegg» treff
+  for (const w of qs) if (!toks.some(t => stem(t) === w || t === w || (w.length >= 4 && (hit(t, w) || hit(stem(t), w))))) return 1;
+  if (toks.some(t => OTHER.test(t) && !qs.some(w => t.endsWith(w) || stem(t).endsWith(w)))) return 1;
+  // Sammensatt ord med et forledd som gjør det til en annen vare («sjokomelk», «havremelk» for «melk»)
+  if (toks.some(t => /^(sjoko|kakao|kokos|mandel|havre|soya|kondens|kjærne)/.test(t) && qs.some(w => t.endsWith(w) && t !== w) && !qs.some(w => t.startsWith(w)))) return 1;
+  return 2;
+}
+const byKindUnit = q => (a, b) => kindOf(b, q) - kindOf(a, q) || byUnit(a, b);
 
 function setStatus(s) { $("#status").textContent = s; }
 
@@ -180,7 +200,7 @@ async function search() {
     if (seq !== searchSeq) return;
   }
   if (storeFilter) hits = hits.filter(o => o.chain === storeFilter);
-  hits.sort(byUnit);
+  hits.sort(byKindUnit(q));
   const age = loadedAt ? new Date(loadedAt).toLocaleString("nb-NO", { weekday: "long", hour: "2-digit", minute: "2-digit" }) : "";
   if (!q) {
     setStatus(`${offers.length} tilbud fra ${new Set(offers.map(o => o.chain)).size} kjeder · oppdatert ${age}`);
@@ -192,7 +212,10 @@ async function search() {
   setStatus(hits.length ? `${hits.length - nReg} tilbud${nReg ? ` og ${nReg} vanlige priser` : ""} i ${chains.size} butikker, billigst per kilo/liter øverst` : "");
   const tracked = ls.get("tilbud.tracked", {});
   const follow = `<button class="ghost follow" id="follow">${tracked[norm(q)] ? "★ Du følger «" + esc(q) + "»" : "☆ Følg «" + esc(q) + "» og få beskjed når prisen går ned"}</button>`;
-  $("#results").innerHTML = (hits.length ? follow : "") + (hits.length ? hits.slice(0, 150).map(offerCard).join("") :
+  const shown = hits.slice(0, 150);
+  const firstLike = shown.findIndex(o => kindOf(o, q) < 2);
+  const cards = shown.map((o, i) => (i === firstLike ? `<p class="lbl">${i ? "Lignende varer" : "Ingen nøyaktige treff, lignende varer:"}</p>` : "") + offerCard(o)).join("");
+  $("#results").innerHTML = (hits.length ? follow : "") + (hits.length ? cards :
     `<div class="empty">Ingen har «${esc(q)}» på tilbud denne uka.</div>`);
 }
 
@@ -256,7 +279,7 @@ function bestFor(items, stores) {
   let total = 0, found = 0;
   const picks = items.map(it => {
     let best = null;
-    for (const s of stores) { const c = it.by[s]; if (c && (!best || byUnit(c, best) < 0)) best = c; }
+    for (const s of stores) { const c = it.by[s]; if (c && (!best || it.cmp(c, best) < 0)) best = c; }
     if (best) { total += best.p; found++; }
     return { item: it.name, pick: best };
   });
@@ -268,7 +291,7 @@ const better = (a, b) => !b || a.found > b.found || (a.found === b.found && a.to
 function lineRow(p) {
   if (!p.pick) return `<div class="row"><span class="missing">${esc(p.item)}: ikke funnet</span><span></span><span></span></div>`;
   const o = p.pick;
-  return `<div class="row"><span>${esc(p.item)}<small>${esc(o.h)}${o.regular ? " · vanlig pris" : " · tilbud"}${o.member ? " · medlemspris" : ""}</small></span>
+  return `<div class="row"><span>${esc(p.item)}<small>${esc(o.h)}${o.regular ? (o.receipt ? " · din kvittering" : " · vanlig pris") : " · tilbud"}${o.like ? " · lignende vare" : ""}${o.member ? " · medlemspris" : ""}</small></span>
     <span class="p">${esc(kr(o.p))}</span><button class="x" data-x="${esc(o.id)}" aria-label="Ikke denne varen">✕</button></div>`;
 }
 
@@ -280,16 +303,17 @@ async function calcList() {
   const chains = [...new Set(offers.map(o => o.chain))];
   const items = [];
   for (const name of names) {
-    const m = matcher(name), by = {};
+    const m = matcher(name), by = {}, cmp = byKindUnit(name);
     // Per butikk velges varen med lavest pris per kg/liter (ikke bare lavest pakkepris),
     // så en liten pålegg-pakke ikke vinner over en vanlig pakke. Åpenbart ikke-mat (over 800 kr) hoppes over.
     for (const o of offers) {
       if (excluded.has(o.id) || o.p > 800 || !m(o.t)) continue;
-      if (!by[o.chain] || byUnit(o, by[o.chain]) < 0) by[o.chain] = o;
+      if (!by[o.chain] || cmp(o, by[o.chain]) < 0) by[o.chain] = o;
     }
     const reg = await kassalPrices(name);
-    for (const [c, r] of Object.entries(reg)) { if (!by[c] || byUnit(r, by[c]) < 0) by[c] = r; if (!chains.includes(c)) chains.push(c); }
-    items.push({ name, by });
+    for (const [c, r] of Object.entries(reg)) { if (!by[c] || cmp(r, by[c]) < 0) by[c] = r; if (!chains.includes(c)) chains.push(c); }
+    for (const c in by) by[c] = { ...by[c], like: kindOf(by[c], name) < 2 };
+    items.push({ name, by, cmp });
   }
   // Én butikk
   const singles = chains.map(c => bestFor(items, [c])).sort((a, b) => b.found - a.found || a.total - b.total);
@@ -482,7 +506,7 @@ async function start(force) {
   if (err) setStatus(err);
 }
 window.TB = {
-  get offers() { return offers; }, get loadedAt() { return loadedAt; }, city, matcher, norm, kassalSearch, byUnit,
+  get offers() { return offers; }, get loadedAt() { return loadedAt; }, city, matcher, norm, kassalSearch, byUnit, kindOf, byKindUnit,
   hasKassal: () => !!ls.get("tilbud.kkey", ""),
   setList(items) { $("#list").value = items.join("\n"); document.querySelector('nav [data-v="list"]').click(); calcList(); }
 };

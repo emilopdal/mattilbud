@@ -27,11 +27,12 @@ const searchTool = betaTool({
     let hits = TB.offers.filter(o => m(o.t));
     let note = TB.hasKassal() ? "" : "Ingen Kassal-nøkkel: vanlige priser mangler, bare tilbud er med.";
     try { hits = hits.concat(await TB.kassalSearch(sokeord)); } catch (e) { note = "Kassal svarte ikke: " + e.message; }
-    hits.sort(TB.byUnit);
+    hits.sort(TB.byKindUnit(sokeord));
     const rows = hits.slice(0, Math.min(maks || 15, 40)).map(o => ({
       butikk: o.chain, produkt: o.h, beskrivelse: o.d, pris_kr: o.p,
       forpris_kr: o.pre || null, enhetspris: fmtUnit(o.unit) || "ukjent (mangler pakningsstørrelse)",
-      type: o.regular ? "vanlig pris" : "tilbud fra kundeavis",
+      type: o.regular ? (o.receipt ? "vanlig pris fra brukerens kvittering" : "vanlig pris") : "tilbud fra kundeavis",
+      treff: TB.kindOf(o, sokeord) === 2 ? "riktig vare" : "lignende vare",
       gyldig_til: o.till || null, sist_sjekket: o.verified || new Date(TB.loadedAt).toISOString(),
       medlemspris: !!o.member, kilde: o.url || "kundeavis (Tjek/Mattilbud)",
       naering_per_100g: o.nutrition && Object.keys(o.nutrition).length ? o.nutrition : undefined
