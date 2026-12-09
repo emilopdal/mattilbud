@@ -276,17 +276,17 @@ function combos(arr, k) {
 }
 
 function bestFor(items, stores) {
-  let total = 0, found = 0;
+  let total = 0, found = 0, like = 0;
   const picks = items.map(it => {
     let best = null;
     for (const s of stores) { const c = it.by[s]; if (c && (!best || it.cmp(c, best) < 0)) best = c; }
-    if (best) { total += best.p; found++; }
+    if (best) { total += best.p; found++; if (best.like) like++; }
     return { item: it.name, pick: best };
   });
-  return { stores, total, found, picks };
+  return { stores, total, found, like, exact: found - like, picks };
 }
 
-const better = (a, b) => !b || a.found > b.found || (a.found === b.found && a.total < b.total - 1e-9);
+const better = (a, b) => !b || a.exact > b.exact || (a.exact === b.exact && (a.found > b.found || (a.found === b.found && a.total < b.total - 1e-9)));
 
 function lineRow(p) {
   if (!p.pick) return `<div class="row"><span class="missing">${esc(p.item)}: ikke funnet</span><span></span><span></span></div>`;
@@ -316,7 +316,7 @@ async function calcList() {
     items.push({ name, by, cmp });
   }
   // Én butikk
-  const singles = chains.map(c => bestFor(items, [c])).sort((a, b) => b.found - a.found || a.total - b.total);
+  const singles = chains.map(c => bestFor(items, [c])).sort((a, b) => b.exact - a.exact || b.found - a.found || a.total - b.total);
   // Flere butikker (prøver alle kombinasjoner opp til valgt antall)
   const maxK = Math.min(+$("#maxStores").value, chains.length);
   let multi = null;
@@ -333,10 +333,10 @@ async function calcList() {
   $("#listOut").innerHTML = (one && one.found ? `
     <div class="box"><h2>Billigst i én butikk</h2>
       <div class="big">${esc(one.stores[0])}</div>${nearest[one.stores[0]] ? `<p class="hint">Nærmeste: ${esc(nearest[one.stores[0]].street)}, ${esc(nearest[one.stores[0]].km.toLocaleString("nb-NO", { maximumFractionDigits: 1 }))} km fra ${city() === "Trondheim" ? "Tyholtveien" : "sentrum"}</p>` : ""}
-      <p class="hint">${one.found} av ${n} varer funnet · ${esc(kr(one.total))}</p>
+      <p class="hint">${one.found} av ${n} varer funnet${one.like ? ` (${one.like} lignende)` : ""} · ${esc(kr(one.total))}${one.found < n ? " · resten mangler pris" : ""}</p>
       ${one.picks.map(lineRow).join("")}
       <p class="lbl">Alle butikker</p>
-      ${singles.filter(s => s.found).map(s => `<div class="rank"><span>${esc(s.stores[0])}${kmTag(s.stores[0])} <small class="hint">(${s.found} av ${n})</small></span><span>${esc(kr(s.total))}</span></div>`).join("")}
+      ${singles.filter(s => s.found).map(s => `<div class="rank"><span>${esc(s.stores[0])}${kmTag(s.stores[0])} <small class="hint">(${s.found} av ${n}${s.like ? `, ${s.like} lignende` : ""})</small></span><span>${esc(kr(s.total))}</span></div>`).join("")}
     </div>` : `<div class="empty">Fant ingen av varene på tilbud denne uka.</div>`) +
     (multi && multi.found ? `
     <div class="box"><h2>Billigst fordelt på flere butikker</h2>
