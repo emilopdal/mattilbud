@@ -33,7 +33,7 @@
    LAYOUT: én kolonne, faner nederst som en app */
 :root{color-scheme:light dark;--bg:light-dark(#f6f4ef,#141312);--card:light-dark(#fff,#1f1d1b);--ink:light-dark(#1b1b1b,#f3f0ea);--muted:light-dark(#6b665e,#a39d93);--line:light-dark(#e4dfd5,#34302c);--red:#d7141a;--yellow:#ffd400;--green:light-dark(#127a3a,#5fd18a)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
-*{box-sizing:border-box;min-width:0}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,sans-serif;overflow-x:clip;padding-bottom:calc(76px + env(safe-area-inset-bottom))}
 header{background:var(--red);color:#fff;padding:calc(14px + env(safe-area-inset-top)) 16px 14px}
 header h1{margin:0;font-size:26px;font-weight:900;line-height:1.05}
