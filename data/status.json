@@ -1,5 +1,5 @@
 {
- "run": "2026-12-17T09:56:22.251Z",
+ "run": "2026-12-17T19:24:53.397Z",
  "cities": {
   "Trondheim": {
    "file": "trondheim",
@@ -17,7 +17,7 @@
     "REMA 1000",
     "SPAR"
    ],
-   "historyItems": 1780
+   "historyItems": 1781
   },
   "Bodø": {
    "file": "bodo",
@@ -32,7 +32,7 @@
     "REMA 1000",
     "SPAR"
    ],
-   "historyItems": 1450
+   "historyItems": 1451
   }
  },
  "regular": "hoppet over (ingen KASSAL_API_KEY)",
