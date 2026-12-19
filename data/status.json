@@ -1,9 +1,9 @@
 {
- "run": "2026-12-18T19:19:00.245Z",
+ "run": "2026-12-19T09:17:32.649Z",
  "cities": {
   "Trondheim": {
    "file": "trondheim",
-   "offers": 1300,
+   "offers": 1298,
    "chains": [
     "Bunnpris",
     "Coop Extra",
@@ -21,7 +21,7 @@
   },
   "Bodø": {
    "file": "bodo",
-   "offers": 1011,
+   "offers": 1009,
    "chains": [
     "Bunnpris",
     "Coop Extra",
