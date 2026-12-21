@@ -41,7 +41,7 @@ header .sub{display:block;margin:2px 0 0;padding:0;min-height:28px;background:no
 main{max-width:720px;margin:0 auto;padding:14px 14px 24px}
 .view{display:none}.view.on{display:block}
 input,textarea,select,button{font:inherit;font-size:16px;color:inherit}
-input[type=search],input[type=text],input[type=password],textarea,select{width:100%;padding:12px 14px;border:2px solid var(--line);border-radius:12px;background:var(--card)}
+input[type=search],input[type=text],input[type=password],input[type=date],textarea,select{width:100%;padding:12px 14px;border:2px solid var(--line);border-radius:12px;background:var(--card)}
 input:focus,textarea:focus,select:focus,button:focus-visible{outline:3px solid var(--yellow);outline-offset:1px}
 textarea{min-height:170px;resize:vertical}
 button{min-height:44px;border:0;border-radius:12px;padding:10px 16px;font-weight:700;cursor:pointer}
@@ -61,6 +61,7 @@ button{min-height:44px;border:0;border-radius:12px;padding:10px 16px;font-weight
 .store{font-size:12px;font-weight:700;text-transform:none;color:var(--red)}
 .tag{display:inline-block;background:var(--yellow);color:#1b1b1b;font-size:12px;font-weight:700;border-radius:6px;padding:0 6px;margin-left:4px}
 .price{background:var(--yellow);color:#1b1b1b;font-weight:900;font-size:22px;line-height:1;padding:8px 10px;border-radius:10px;text-align:right;white-space:nowrap}
+.note.bad{color:var(--red)!important}.note.mid{color:var(--muted)!important}
 .price s{display:block;font-size:12px;font-weight:500;opacity:.7}
 .box{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin:12px 0}
 .box h2{margin:0 0 4px;font-size:20px;line-height:1.15}
@@ -136,12 +137,19 @@ details.box summary{cursor:pointer;min-height:32px}
   <section class="view" id="v-hist">
     <div class="box"><h2>Varer du følger</h2><div id="trackedList"></div></div>
     <div class="box"><h2>Dine kvitteringer</h2>
-      <p class="hint">Ta bilde av en kvittering, så lærer appen de vanlige prisene i den butikken. Det fyller hullet for REMA, KIWI og Coop, som ikke deler hyllepriser. Krever Claude-nøkkel.</p>
-      <label class="primary filebtn">Les inn kvittering<input type="file" id="receiptFile" accept="image/*" hidden></label>
-      <p class="status" id="receiptStatus"></p>
+      <p class="hint">Legg inn alle kvitteringene dine, så lærer appen hva varene koster deg i hver butikk. Det fyller hullet for REMA, KIWI og Coop, og viser om et tilbud er bedre enn det du pleier å betale. Du kan velge mange bilder, skjermbilder og PDF-er på en gang. Krever Claude-nøkkel.</p>
+      <label class="primary filebtn">Legg inn kvitteringer<input type="file" id="receiptFile" accept="image/*,application/pdf" multiple hidden></label>
+      <p class="status" id="receiptStatus" role="status"></p>
+      <div id="receiptQueue"></div>
+      <details><summary class="hint">Slik får du med kvitteringer fra Trumf, Coop og REMA</summary>
+        <p class="hint">Åpne kvitteringen i appen deres og ta skjermbilde, eller del den som PDF til Filer hvis appen har det valget. Er den lang, ta flere skjermbilder der dato og klokkeslett er med, så slås de sammen. Velg så alle på en gang her.</p></details>
+      <p class="status" id="receiptSum"></p>
       <div id="receipts"></div>
+      <button class="ghost" id="receiptBackup" style="width:100%;margin-bottom:8px" hidden>Lagre sikkerhetskopi</button>
+      <label class="ghost filebtn">Hent fra sikkerhetskopi<input type="file" id="receiptRestore" accept=".json,application/json" hidden></label>
+      <p class="hint">Kvitteringene ligger bare på denne telefonen. Bildene sendes til Claude når de leses, og slettes fra appen etterpå.</p>
     </div>
-    <label class="lbl" for="hq">Se tidligere tilbud på en vare</label>
+    <label class="lbl" for="hq">Se hva du har betalt, og tidligere tilbud</label>
     <input type="search" id="hq" placeholder="F.eks. kjøttdeig" autocomplete="off">
     <p class="status" id="histInfo"></p>
     <div id="histOut"></div>
@@ -196,8 +204,9 @@ details.box summary{cursor:pointer;min-height:32px}
   <button data-v="hist">Historikk</button>
   <button data-v="set">Oppsett</button>
 </nav>
-<script src="app.js?v=12"></script>
-<script type="module" src="ai.js?v=12"></script>
-<script type="module" src="receipt.js?v=12"></script>
+<script src="receipts-db.js?v=13"></script>
+<script src="app.js?v=13"></script>
+<script type="module" src="ai.js?v=13"></script>
+<script type="module" src="receipt.js?v=13"></script>
 </body>
 </html>

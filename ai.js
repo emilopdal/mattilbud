@@ -31,6 +31,7 @@ const searchTool = betaTool({
     hits.sort(TB.byKindUnit(sokeord));
     const rows = hits.slice(0, Math.min(maks || 15, 40)).map(o => ({
       butikk: o.chain, produkt: o.h, beskrivelse: o.d, pris_kr: o.p,
+      brukeren_betaler_vanligvis: (u => u ? `${fmtUnit(u)} for ${u.name} (${u.n} kjøp siste år)` : undefined)(TB.usual(o)),
       forpris_kr: o.pre || null, enhetspris: fmtUnit(o.unit) || "ukjent (mangler pakningsstørrelse)",
       type: o.regular ? (o.receipt ? "vanlig pris fra brukerens kvittering" : "vanlig pris") : "tilbud fra kundeavis",
       treff: TB.kindOf(o, sokeord) === 2 ? "riktig vare" : "lignende vare",
@@ -60,6 +61,7 @@ Regler:
 - Sammenlign på pris per kg/liter når det finnes, og vis også pakkeprisen. Et tilbud er ikke billigst bare fordi det er tilbud.
 - Si alltid butikk, pris, pakningsstørrelse, om det er tilbud eller vanlig pris, og når tilbudet varer til.
 - REMA 1000, KIWI og Coop har bare tilbudspriser i dataene, med mindre brukeren har lest inn en kvittering derfra (type «vanlig pris fra brukerens kvittering», med dato). Ellers er vanlige priser fra dem ukjente; si det når det påvirker svaret.
+- Når et treff har brukeren_betaler_vanligvis, si om tilbudet er bedre eller dårligere enn det. Tallet kommer fra brukerens egne kvitteringer.
 - Skill tydelig mellom samme vare og en lignende erstatning.
 - Næringsinnhold er bare verifisert når det kommer fra verktøyet; ellers si at det er et anslag.
 - Svar kort på norsk bokmål, med en enkel liste. Ingen tabeller.`;

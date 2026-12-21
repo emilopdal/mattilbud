@@ -180,7 +180,7 @@ function offerCard(o) {
   const pre = o.pre && o.pre > o.p ? `<s>${esc(kr(o.pre))}</s>` : "";
   const img = o.img ? `<img src="${esc(o.img)}" alt="" loading="lazy">` : `<span></span>`;
   return `<div class="offer">${img}<div><span class="store">${esc(o.chain)}</span>${kmTag(o.chain)}${o.member ? `<span class="tag">${esc(o.prog || "Medlem")}</span>` : ""}
-    <b>${esc(o.h)}</b><small>${esc(o.d)}</small>${o.unit ? `<small class="up">${esc(kr(o.unit.v))}/${esc(o.unit.per)}</small>` : ""}${note ? `<small class="note">${esc(note)}</small>` : ""}<small>${o.receipt ? `Vanlig pris fra din kvittering ${esc(new Date(o.verified).toLocaleDateString("nb-NO", { day: "numeric", month: "short" }))}` : o.regular ? `Vanlig pris · sjekket ${esc(new Date(o.verified).toLocaleDateString("nb-NO", { day: "numeric", month: "short" }))}` : `Tilbud til ${esc(new Date(o.till).toLocaleDateString("nb-NO", { weekday: "short", day: "numeric", month: "short" }))}`}</small></div>
+    <b>${esc(o.h)}</b><small>${esc(o.d)}</small>${o.unit ? `<small class="up">${esc(kr(o.unit.v))}/${esc(o.unit.per)}</small>` : ""}${note ? `<small class="note">${esc(note)}</small>` : ""}${usualNote(o)}<small>${o.receipt ? `Vanlig pris fra din kvittering ${esc(new Date(o.verified).toLocaleDateString("nb-NO", { day: "numeric", month: "short" }))}` : o.regular ? `Vanlig pris · sjekket ${esc(new Date(o.verified).toLocaleDateString("nb-NO", { day: "numeric", month: "short" }))}` : `Tilbud til ${esc(new Date(o.till).toLocaleDateString("nb-NO", { weekday: "short", day: "numeric", month: "short" }))}`}</small></div>
     <div class="price${o.regular ? " reg" : ""}">${esc(o.p.toLocaleString("nb-NO", { minimumFractionDigits: 2 }))}${pre}</div></div>`;
 }
 
@@ -254,22 +254,54 @@ async function kassalSearch(item) {
   ls.set("tilbud.kassal", kassalCache);
   return list;
 }
-// Vanlige priser fra brukerens egne kvitteringer (siste 120 dager; nyeste pris per vare og butikk)
-let receiptRows = [];
-function refreshReceipts() {
-  const cutoff = Date.now() - 120 * 864e5, seen = new Set();
-  receiptRows = [];
-  const rs = ls.get("tilbud.receipts", []).filter(r => r.chain && Date.parse(r.date) >= cutoff).sort((a, b) => b.date.localeCompare(a.date));
+// ---------- Priser fra brukerens egne kvitteringer ----------
+// receiptRows: siste hyllepris per vare og butikk (maks 120 dager gammel), brukes som vanlig pris.
+// purchases: alle kjøp siste år gruppert per vare, brukes til «dette pleier du å betale».
+let receiptRows = [], purchases = [];
+const usualCache = new Map();
+async function refreshReceipts() {
+  let rs = [];
+  try { rs = (await RDB.all()).filter(r => r.chain && r.date).sort((a, b) => b.date.localeCompare(a.date)); } catch {}
+  const shelfFrom = Date.now() - 120 * 864e5, seen = new Set(), groups = new Map();
+  receiptRows = []; usualCache.clear();
   for (const r of rs) for (const it of r.items) {
-    if (it.rabattert) continue; // rabatterte priser er ikke vanlige priser
-    const k = r.chain + "|" + norm(it.navn);
-    if (seen.has(k)) continue;
+    const key = norm(it.tekst || it.navn).replace(/\s+/g, " ").trim(), k = r.chain + "|" + key, c = RDB.prices(it);
+    if (!groups.has(k)) groups.set(k, { h: it.navn, chain: r.chain, toks: words(it.navn), t: norm(it.navn), pts: [] });
+    groups.get(k).pts.push({ date: r.date, p: c.paid, unit: c.paidUnit, sale: it.rabattert });
+    if (it.rabattert || seen.has(k) || Date.parse(r.date) < shelfFrom) continue; // rabatterte priser er ikke vanlige priser
     seen.add(k);
-    receiptRows.push({ id: "r:" + k, h: it.navn, d: it.kilopris ? "Løsvekt" : "", p: it.pris, chain: r.chain, regular: true, receipt: true,
-      unit: it.kilopris ? { per: "kg", v: it.pris } : statedUnit(it.navn) , verified: r.date, t: norm(it.navn) });
+    receiptRows.push({ id: "r:" + k, h: it.navn, d: it.kilopris ? "Løsvekt" : "", p: c.shelf, chain: r.chain, regular: true, receipt: true,
+      unit: c.shelfUnit, verified: r.date, t: norm(it.navn) });
   }
+  purchases = [...groups.values()];
 }
 const receiptSearch = q => { const m = matcher(q); return receiptRows.filter(r => m(r.t)); };
+const median = a => { const s = [...a].sort((x, y) => x - y), i = s.length >> 1; return s.length % 2 ? s[i] : (s[i - 1] + s[i]) / 2; };
+// Hva brukeren pleier å betale per kg/liter for varen i et tilbud, etter rabatter. Hele tilbudsnavnet må
+// finnes i varenavnet på kvitteringen, og begge må ha kjent mål; ellers sier vi heller ingenting.
+function usual(o) {
+  if (!o.unit || !purchases.length || o.regular) return null;
+  if (usualCache.has(o.id)) return usualCache.get(o.id);
+  const ws = words(o.h).map(stem), from = Date.now() - 365 * 864e5, vals = [], names = new Map();
+  // Strengere enn i søket: «poteter» skal ikke sammenlignes med «potetgull»
+  const same = (t, w) => t === w || (w.length >= 4 && t.length - w.length >= 3 && t.endsWith(w));
+  if (ws.length) for (const g of purchases) {
+    if (!ws.every(w => g.toks.some(t => same(t, w) || same(stem(t), w))) || kindOf({ h: g.h, p: 0 }, o.h) < 2) continue;
+    for (const p of g.pts) if (p.unit && p.unit.per === o.unit.per && Date.parse(p.date) >= from) { vals.push(p.unit.v); names.set(g.h, (names.get(g.h) || 0) + 1); }
+  }
+  let res = vals.length ? { v: median(vals), per: o.unit.per, n: vals.length, name: [...names].sort((a, b) => b[1] - a[1])[0][0], names: names.size } : null;
+  if (res) res.diff = 1 - o.unit.v / res.v;
+  if (res && Math.abs(res.diff) > 0.6) res = null; // så stor forskjell betyr nesten alltid en annen vare
+  usualCache.set(o.id, res);
+  return res;
+}
+function usualNote(o) {
+  const u = usual(o);
+  if (!u) return "";
+  const pct = Math.round(Math.abs(u.diff) * 100);
+  const [cls, text] = u.diff >= 0.1 ? ["", `Godt tilbud: ${pct} % under det du pleier å betale`] : u.diff <= -0.1 ? ["bad", `${pct} % dyrere enn du pleier å betale`] : ["mid", "Omtrent det du pleier å betale"];
+  return `<small class="note ${cls}">${esc(text)}</small><small>Du: ${esc(kr(u.v))}/${esc(u.per)} for ${esc(u.name)}${u.names > 1 ? " og lignende" : ""} (${u.n} kjøp)</small>`;
+}
 async function kassalPrices(item) {
   const by = {};
   for (const r of receiptSearch(item)) if (!excluded.has(r.id) && (!by[r.chain] || byUnit(r, by[r.chain]) < 0)) by[r.chain] = r;
@@ -429,11 +461,14 @@ function histSearch() {
   const info = histStart ? `Historikken startet ${new Date(histStart).toLocaleDateString("nb-NO", { day: "numeric", month: "long" })}.` + (histSpanOk ? "" : " Det er for lite historikk til å si om et tilbud er godt ennå; det trengs minst fire uker.") : "Ingen historikk ennå. Den bygges opp hver natt fra nå av.";
   $("#histInfo").textContent = info;
   if (!q) { $("#histOut").innerHTML = ""; return; }
+  const mine = purchases.filter(g => m(g.t)).sort((a, b) => b.pts.length - a.pts.length).slice(0, 30);
+  const bought = mine.length ? `<p class="lbl">Dette har du betalt</p>` + mine.map(g => `<div class="box"><span class="store">${esc(g.chain)}</span><h2 style="font-size:17px">${esc(g.h)}</h2>${g.pts.slice(0, 12).map(p =>
+    `<div class="rank"><span>${esc(new Date(p.date).toLocaleDateString("nb-NO", { day: "numeric", month: "short", year: "2-digit" }))}${p.sale ? " <small class='hint'>(rabatt)</small>" : ""}</span><span>${p.p ? esc(kr(p.p)) : "–"}${p.unit && Math.abs(p.unit.v - p.p) > 0.01 ? ` · ${esc(kr(p.unit.v))}/${esc(p.unit.per)}` : ""}</span></div>`).join("")}</div>`).join("") + `<p class="lbl">Tidligere tilbud</p>` : "";
   const rows = Object.values(history).filter(e => m(String(`${e.h} ${e.d}`).toLowerCase())).slice(0, 60);
-  $("#histOut").innerHTML = rows.length ? rows.map(e => {
+  $("#histOut").innerHTML = bought + (rows.length ? rows.map(e => {
     const pts = e.pts.map(p => `<div class="rank"><span>${esc(new Date(p[0]).toLocaleDateString("nb-NO", { day: "numeric", month: "short", year: "2-digit" }))}</span><span>${esc(kr(p[1]))}${p[2] ? ` · ${esc(kr(p[2]))}/kg-l` : ""}</span></div>`).join("");
     return `<div class="box"><span class="store">${esc(e.chain)}</span><h2 style="font-size:17px">${esc(e.h)}</h2><p class="hint">${esc(e.d)} · ${e.pts.length} ${e.pts.length === 1 ? "gang" : "ganger"} på tilbud</p>${pts}</div>`;
-  }).join("") : `<div class="empty">Ingen historikk for «${esc(q)}» ennå.</div>`;
+  }).join("") : `<div class="empty">Ingen tidligere tilbud på «${esc(q)}» ennå.</div>`);
 }
 
 // ---------- Forside: ukas største rabatter og siste søk ----------
@@ -567,10 +602,9 @@ async function start(force) {
 }
 window.TB = {
   get offers() { return offers; }, get loadedAt() { return loadedAt; }, city, matcher, norm, kassalSearch, byUnit, kindOf, byKindUnit,
-  hasKassal: () => !!ls.get("tilbud.kkey", ""), receiptSearch, refreshReceipts: () => { refreshReceipts(); search(); },
+  hasKassal: () => !!ls.get("tilbud.kkey", ""), receiptSearch, usual, refreshReceipts: async () => { await refreshReceipts(); search(); histSearch(); renderHome(); },
   setList(items) { $("#list").value = items.join("\n"); document.querySelector('nav [data-v="list"]').click(); calcList(); }
 };
-refreshReceipts();
-start(false);
+refreshReceipts().then(() => start(false));
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 }
