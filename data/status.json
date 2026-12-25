@@ -1,27 +1,24 @@
 {
- "run": "2026-12-24T20:18:46.770Z",
+ "run": "2026-12-25T10:39:52.416Z",
  "cities": {
   "Trondheim": {
    "file": "trondheim",
-   "offers": 984,
+   "offers": 570,
    "chains": [
     "Bunnpris",
     "Coop Extra",
-    "Coop Mega",
-    "Coop Obs",
     "Coop Prix",
     "Joker",
     "KIWI",
     "MENY",
     "Nærbutikken",
-    "REMA 1000",
-    "SPAR"
+    "REMA 1000"
    ],
-   "historyItems": 1967
+   "historyItems": 2016
   },
   "Bodø": {
    "file": "bodo",
-   "offers": 942,
+   "offers": 630,
    "chains": [
     "Bunnpris",
     "Coop Extra",
@@ -29,10 +26,9 @@
     "Coop Prix",
     "Joker",
     "KIWI",
-    "REMA 1000",
-    "SPAR"
+    "REMA 1000"
    ],
-   "historyItems": 1671
+   "historyItems": 1690
   }
  },
  "regular": "hoppet over (ingen KASSAL_API_KEY)",
