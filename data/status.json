@@ -1,9 +1,9 @@
 {
- "run": "2026-12-28T23:58:52.435Z",
+ "run": "2026-12-29T11:06:07.921Z",
  "cities": {
   "Trondheim": {
    "file": "trondheim",
-   "offers": 523,
+   "offers": 525,
    "chains": [
     "Bunnpris",
     "Coop Extra",
@@ -17,11 +17,11 @@
     "REMA 1000",
     "SPAR"
    ],
-   "historyItems": 2207
+   "historyItems": 2214
   },
   "Bodø": {
    "file": "bodo",
-   "offers": 420,
+   "offers": 422,
    "chains": [
     "Bunnpris",
     "Coop Extra",
@@ -32,7 +32,7 @@
     "REMA 1000",
     "SPAR"
    ],
-   "historyItems": 1845
+   "historyItems": 1848
   }
  },
  "regular": "hoppet over (ingen KASSAL_API_KEY)",
